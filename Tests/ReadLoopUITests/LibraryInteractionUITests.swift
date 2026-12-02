@@ -47,4 +47,28 @@ final class LibraryInteractionUITests: XCTestCase {
         center.tap()
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10), "点选中的封面应打开阅读器")
     }
+
+    func testCollapsedShelfReturnsToTheSameHeightAfterPullAndGridRoundTrip() {
+        let center = app.buttons["library.shelf.center"]
+        let search = app.buttons["搜索"]
+        let expand = app.buttons["全部书籍"]
+        XCTAssertTrue(center.waitForExistence(timeout: 10))
+        XCTAssertTrue(search.exists)
+        XCTAssertTrue(expand.waitForExistence(timeout: 10))
+        XCTAssertTrue(expand.isHittable)
+
+        let restingY = center.frame.minY
+        XCTAssertLessThan(restingY - search.frame.maxY, 96, "折叠书架上方有异常留白")
+
+        center.swipeDown(velocity: .slow)
+        XCTAssertEqual(center.frame.minY, restingY, accuracy: 4, "松手后书架应回到原位")
+
+        expand.tap()
+        let collapse = app.buttons["收拢书架"]
+        XCTAssertTrue(collapse.waitForExistence(timeout: 5))
+        collapse.tap()
+        XCTAssertTrue(center.waitForExistence(timeout: 5))
+        XCTAssertEqual(center.frame.minY, restingY, accuracy: 4, "收拢应恢复折叠书架的位置")
+        XCTAssertTrue(expand.isHittable)
+    }
 }

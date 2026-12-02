@@ -189,43 +189,31 @@ struct LibraryView: View {
         !model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private enum ShelfPresentation: Hashable {
+        case collapsed, expanded, search
+    }
+
+    private var shelfPresentation: ShelfPresentation {
+        if isSearching { return .search }
+        return isExpanded ? .expanded : .collapsed
+    }
+
     private func bookList(_ model: LibraryModel) -> some View {
-        // The grid needs its available width to size covers explicitly; the
-        // collapsed shelf needs the height so the book sits on the desk rather
-        // than at the top of a short page.
         GeometryReader { proxy in
+            let presentation = shelfPresentation
             ScrollView {
-                if isSearching {
+                switch presentation {
+                case .search:
                     searchResults(model, width: proxy.size.width)
-                } else {
-                    // Both states stay in the tree: swapping them through an
-                    // `if` inserts and removes views, which `withAnimation`
-                    // cannot interpolate. Opacity, offset and scale can.
-                    ZStack(alignment: .top) {
-                        // The two states travel in opposite directions, so a
-                        // fading cover never sits on top of its other-state
-                        // copy. Overlapping them read as a smeared double image.
-                        // A short travel rather than the full screen: far
-                        // enough that the fading hero and the fading grid do
-                        // not stack on each other, short enough that neither
-                        // frame is empty.
-                        collapsedShelf(model, width: proxy.size.width, height: proxy.size.height)
-                            .opacity(isExpanded ? 0 : 1)
-                            .offset(y: isExpanded ? -160 : 0)
-                            .allowsHitTesting(!isExpanded)
-                            .accessibilityHidden(isExpanded)
-                        expandedShelf(model, width: proxy.size.width)
-                            .opacity(isExpanded ? 1 : 0)
-                            .offset(y: isExpanded ? 0 : 160)
-                            .allowsHitTesting(isExpanded)
-                            .accessibilityHidden(!isExpanded)
-                    }
-                    .animation(expandAnimation, value: isExpanded)
+                case .collapsed:
+                    collapsedShelf(model, width: proxy.size.width, height: proxy.size.height)
+                case .expanded:
+                    expandedShelf(model, width: proxy.size.width)
                 }
             }
-            // `always` so a pull at the top still rubber-bands when the page
-            // fits exactly — that pull is what folds the shelf back up.
-            .scrollBounceBehavior(.always)
+            // Pull gestures also work when the shelf fits in the viewport.
+            .scrollBounceBehavior(.always, axes: .vertical)
+            .defaultScrollAnchor(.top, for: .initialOffset)
             .onScrollGeometryChange(for: ShelfEdge.self) { geometry in
                 ShelfEdge(
                     // Negative while the finger pulls past the top.
@@ -234,8 +222,12 @@ struct LibraryView: View {
                         - geometry.contentInsets.bottom - geometry.contentSize.height
                 )
             } action: { _, edge in
+                guard presentation == shelfPresentation else { return }
                 followShelfEdge(edge)
             }
+            // The incoming mode starts at the top with its own content size.
+            .id(presentation)
+            .transition(.opacity)
         }
     }
 
@@ -250,7 +242,6 @@ struct LibraryView: View {
         let stageWidth = min(420, max(0, width - 2 * ElsepageTheme.Spacing.pageInset))
 
         VStack(spacing: 0) {
-            Spacer(minLength: 16)
             if let focusIndex, stageWidth > 0 {
                 let sideCapacity = stageWidth >= 340 ? 2 : (stageWidth >= 220 ? 1 : 0)
                 let sideCount = min(sideCapacity, books.count / 2)
@@ -280,17 +271,15 @@ struct LibraryView: View {
                 shelfDetails(books[focusIndex], coverWidth: coverWidth)
                     .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
             }
-            Spacer(minLength: 24)
             if books.count > 1 {
                 expandShelfButton(bookCount: books.count)
                     .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
+                    .padding(.top, 24)
             }
         }
-        // Clear the floating glass tab bar, including when there is only one book.
-        .padding(.bottom, 92)
-        // A sliver past the page, so an upward swipe has somewhere to travel
-        // and can pull past the bottom — that pull is what opens the shelf.
-        .frame(maxWidth: .infinity, minHeight: max(0, height) + 1, alignment: .top)
+        .padding(.top, min(56, max(16, height * 0.08)))
+        .padding(.bottom, ElsepageTheme.Spacing.large)
+        .frame(maxWidth: .infinity, minHeight: max(0, height), alignment: .top)
     }
 
     private func openShelfBook(_ book: Book) {
@@ -605,19 +594,13 @@ struct LibraryView: View {
         }
     }
 
-    /// Drops the zoom sources before the shelf moves, then restores the one
-    /// that belongs to the resting state. Without the lead time their own
-    /// removal animation plays on top of the crossfade.
+    /// Reattach the reader's zoom source once the new shelf has settled.
     private func toggleShelf(to expanded: Bool) {
+        guard shelfSettled, expanded != isExpanded else { return }
         shelfSettled = false
-        withAnimation(expandAnimation) { isExpanded = expanded }
-        guard expandAnimation != nil else {
-            shelfSettled = true
-            return
-        }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(520))
-            guard isExpanded == expanded else { return }
+        withAnimation(expandAnimation, completionCriteria: .removed) {
+            isExpanded = expanded
+        } completion: {
             shelfSettled = true
         }
     }
