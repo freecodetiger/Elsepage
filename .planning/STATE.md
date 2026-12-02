@@ -12,7 +12,7 @@ See: .planning/PROJECT.md (updated 2026-08-29)
 Phase: 6 of 11 (习惯打磨与偏差批量修)
 Plan: Phase 6 执行中 (v0.5 最后一个 phase)
 Status: In progress
-Last activity: 2026-08-29 — Phase 5 (Bench) 合并; 全量基线 10/10 跑通 (docs/bench/runs/2026-08-29-baseline); main 264 tests 全绿
+Last activity: 2026-12-02 — Quick task 261202-jir 书架立体布局代码完成，真机视觉验收待用户
 
 Progress: [█████░░░░░] 50% (10/22 plans)
 
@@ -81,6 +81,8 @@ Resume file: .planning/phases/19-brain-observability/19-SUMMARY.md
 - [ ] Phase 19: Evaluation / Observability
 
 ## Quick Tasks Completed
+
+- 2026-12-02：折叠书架改为中央封面与左右外转书脊，逐本绘制短投影，保留展开网格与阅读入口。提交 `9e80974`，416 项 Swift Testing 和 28 项 XCTest 通过，真机待验收。[执行记录](quick/261202-jir-implement-the-bookshelf-perspective-and-/261202-jir-SUMMARY.md)
 
 - 2026-10-22：README 与贡献入口更新完成（`.planning/quick/261022-ks4-refresh-readme-and-add-a-contributor-gui/261022-ks4-SUMMARY.md`）；按当前代码整理英文主页，新增中文 `CONTRIBUTING.md` 并接入开发指南，说明分支/PR、验证职责与 GPL-3.0 贡献许可。63 处本地链接/锚点、配置版本和测试目标说明校验通过；许可证与业务/构建输入未变，未运行 Swift/Xcode 验收。
 
