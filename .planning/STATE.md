@@ -12,7 +12,7 @@ See: .planning/PROJECT.md (updated 2026-08-29)
 Phase: 6 of 11 (习惯打磨与偏差批量修)
 Plan: Phase 6 执行中 (v0.5 最后一个 phase)
 Status: In progress
-Last activity: 2026-12-02 — Quick task 261202-ut0 书架跟手展开与收拢，真机验收待用户
+Last activity: 2026-12-02 — Quick task 261202-w55 书架和网格连续纵向滚动，真机验收待用户
 
 Progress: [█████░░░░░] 50% (10/22 plans)
 
@@ -81,6 +81,8 @@ Resume file: .planning/phases/19-brain-observability/19-SUMMARY.md
 - [ ] Phase 19: Evaluation / Observability
 
 ## Quick Tasks Completed
+
+- 2026-12-02：书架和全部书籍改为同一页的原生纵向滚动，短拖可停在中间，两个按钮滚向对应区段。提交 `4a71fa8`，444 项包测试与 iOS SDK 类型检查通过，UI 手势用例待运行。[执行记录](quick/261202-w55-stack-bookshelf-and-grid-in-one-vertical/261202-w55-SUMMARY.md)
 
 - 2026-12-02：书架与网格随纵向手势过渡，按松手速度和距离完成或取消切换，网格仅在顶部允许下拉收拢。提交 `6e78eb8`，444 项包测试与 iOS SDK 类型检查通过，新增 UI 手势用例待运行。[执行记录](quick/261202-ut0-make-bookshelf-expand-and-collapse-follo/261202-ut0-SUMMARY.md)
 
