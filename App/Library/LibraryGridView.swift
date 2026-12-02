@@ -12,10 +12,6 @@ struct LibraryGridView: View {
     let cover: (Book) -> UIImage?
     let progress: (Book) -> Double?
     let transitionNamespace: Namespace.ID
-    /// The cover-to-reader zoom source renders its own copy of the cover, which
-    /// drifts while the shelf crossfades between states. Only attach it once the
-    /// shelf is still.
-    let zoomActive: Bool
     let openBook: (Book) -> Void
     let loadCover: (Book) async -> Void
     let requestDelete: (Book) -> Void
@@ -33,9 +29,6 @@ struct LibraryGridView: View {
     /// a flexible one, so the grid needs to know it up front — see
     /// `ElsepageBookCover.width`.
     let containerWidth: CGFloat
-    var trackedCoverID: BookID? = nil
-    var hiddenCoverID: BookID? = nil
-    var onCoverFrame: ((BookID, CGRect) -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -298,6 +291,7 @@ struct LibraryGridView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("library.grid.book")
         .accessibilityLabel(accessibilityLabel(book))
         .accessibilityHint("打开并继续阅读；长按拖动换位")
         .accessibilityAction {
@@ -317,16 +311,7 @@ struct LibraryGridView: View {
             showsShadow: false,
             width: coverWidth
         )
-        .modifier(GridZoomSource(id: book.id, namespace: transitionNamespace, active: zoomActive))
-        .opacity(hiddenCoverID == book.id ? 0 : 1)
-        .onGeometryChange(for: CGRect?.self) { proxy in
-            if trackedCoverID == book.id {
-                return proxy.frame(in: .named(ShelfModeSpace.expanded))
-            }
-            return nil
-        } action: { frame in
-            if let frame { onCoverFrame?(book.id, frame) }
-        }
+        .modifier(ZoomSource(id: book.id, namespace: transitionNamespace))
         .task(id: book.id) { await loadCover(book) }
     }
 
@@ -334,34 +319,6 @@ struct LibraryGridView: View {
         guard let author = book.author?.trimmingCharacters(in: .whitespacesAndNewlines),
               !author.isEmpty else { return "未知作者" }
         return author
-    }
-}
-
-/// The cover-to-reader zoom source, present only while the shelf is still.
-private struct GridZoomSource<ID: Hashable>: ViewModifier {
-    let id: ID
-    let namespace: Namespace.ID
-    let active: Bool
-
-    func body(content: Content) -> some View {
-        if active {
-            content.matchedTransitionSource(id: id, in: namespace) { source in
-                source
-                    .clipShape(
-                        RoundedRectangle(
-                            cornerRadius: ElsepageBookCoverMetrics.cornerRadius,
-                            style: .continuous
-                        )
-                    )
-                    .shadow(
-                        color: ElsepageBookCoverMetrics.shadowColor,
-                        radius: ElsepageBookCoverMetrics.shadowRadius,
-                        y: ElsepageBookCoverMetrics.shadowY
-                    )
-            }
-        } else {
-            content
-        }
     }
 }
 

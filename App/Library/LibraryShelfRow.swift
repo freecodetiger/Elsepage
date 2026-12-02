@@ -18,8 +18,6 @@ struct LibraryShelfRow: View {
     let coverWidth: CGFloat
     let model: LibraryModel
     let namespace: Namespace.ID
-    let zoomEnabled: Bool
-    let hideFocusedCover: Bool
     let open: (Book) -> Void
     let accessibilityLabel: (Book) -> String
 
@@ -32,8 +30,6 @@ struct LibraryShelfRow: View {
         coverWidth: CGFloat,
         model: LibraryModel,
         namespace: Namespace.ID,
-        zoomEnabled: Bool,
-        hideFocusedCover: Bool,
         open: @escaping (Book) -> Void,
         accessibilityLabel: @escaping (Book) -> String
     ) {
@@ -46,8 +42,6 @@ struct LibraryShelfRow: View {
         self.coverWidth = coverWidth
         self.model = model
         self.namespace = namespace
-        self.zoomEnabled = zoomEnabled
-        self.hideFocusedCover = hideFocusedCover
         self.open = open
         self.accessibilityLabel = accessibilityLabel
         let offset = CGFloat(focusIndex) * Self.stride(for: coverWidth)
@@ -106,6 +100,11 @@ struct LibraryShelfRow: View {
         }
         .onChange(of: orderedBookIDs) {
             align(to: focusIndex)
+        }
+        .onChange(of: focusIndex) {
+            if abs(scrollOffset - CGFloat(focusIndex) * scrollStride) > 1 {
+                align(to: focusIndex)
+            }
         }
         .onChange(of: scrollStride) {
             align(to: focusIndex)
@@ -173,12 +172,11 @@ struct LibraryShelfRow: View {
                 image: model.cover(for: book),
                 bindingColor: model.spineColor(for: book),
                 namespace: namespace,
-                zoomActive: isFocused && zoomEnabled && !isMoving,
+                zoomActive: isFocused && !isMoving,
                 facesLeft: facesLeft,
                 coverWidth: width,
                 turn: turn
             )
-            .opacity(isFocused && hideFocusedCover ? 0 : 1)
             .frame(width: isFocused ? coverWidth : Self.slotWidth)
             .frame(minHeight: 44, alignment: .bottom)
             .contentShape(Rectangle())

@@ -53,12 +53,11 @@ final class LibraryReorderUITests: XCTestCase {
             throw XCTSkip("测试书架没有可展开的书籍")
         }
         expand.tap()
-        XCTAssertTrue(app.buttons["收拢书架"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["返回书架顶部"].waitForExistence(timeout: 5))
 
-        let cells = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "测试作者"))
-        guard cells.count > 1 else {
-            throw XCTSkip("网格里少于两本书；先导入多本测试书")
-        }
-        return cells.element(boundBy: 1)
+        let cell = app.buttons.matching(identifier: "library.grid.book").firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 5), "全部书籍应滚动到网格")
+        XCTAssertTrue(cell.isHittable, "滚动到网格后应可以点到封面")
+        return cell
     }
 }
