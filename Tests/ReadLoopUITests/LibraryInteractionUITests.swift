@@ -1,28 +1,23 @@
 import XCTest
 
-/// Deleting a book from the current-reading row.
+/// Selection and removal on the collapsed shelf.
 ///
 /// Grid covers no longer carry a context menu — their long press belongs to
-/// drag-to-reorder and drag-to-delete (see `LibraryReorderUITests`). The row
-/// above the grid sits outside that drag surface, so it keeps the menu and
-/// remains the only reachable delete path for a one-book library.
+/// drag-to-reorder and drag-to-delete (see `LibraryReorderUITests`). The
+/// collapsed shelf keeps its menu so a single book can still be removed.
 final class LibraryInteractionUITests: XCTestCase {
     private var app: XCUIApplication!
 
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-onboarding.hasCompleted", "YES"]
+        app.launchArguments = ["-onboarding.hasCompleted", "YES", "-seed-library"]
         app.launch()
         XCTAssertTrue(app.buttons["书架"].waitForExistence(timeout: 60), "书架没有出现")
     }
 
     func testCurrentBookContextMenuOffersRemoval() throws {
-        // The current book is the top row, not a grid cell; it must still be
-        // removable, otherwise the last book in the library cannot be deleted.
-        let book = app.buttons
-            .matching(NSPredicate(format: "label CONTAINS %@", "阅读进度"))
-            .firstMatch
+        let book = app.buttons["library.shelf.center"]
         guard book.waitForExistence(timeout: 10) else {
             throw XCTSkip("书架没有书")
         }
@@ -33,4 +28,23 @@ final class LibraryInteractionUITests: XCTestCase {
         XCTAssertFalse(app.webViews.firstMatch.exists, "长按把书打开了，而不是打开菜单")
     }
 
+    func testShelfSwipeSelectsABookWithoutOpeningIt() throws {
+        let center = app.buttons["library.shelf.center"]
+        guard center.waitForExistence(timeout: 10), app.buttons["全部书籍"].exists else {
+            throw XCTSkip("测试书架需要多本书")
+        }
+
+        let initialLabel = center.label
+        center.swipeLeft(velocity: .slow)
+
+        let changedBook = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND label != %@", initialLabel),
+            object: center
+        )
+        wait(for: [changedBook], timeout: 5)
+        XCTAssertFalse(app.webViews.firstMatch.exists, "横滑应选中书，抬手时不进入阅读器")
+
+        center.tap()
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10), "点选中的封面应打开阅读器")
+    }
 }

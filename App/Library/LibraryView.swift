@@ -17,8 +17,8 @@ struct LibraryView: View {
     @State private var showsSettings = false
     /// Expanding the shelf changes its layout in place.
     @State private var isExpanded = false
-    @State private var shelfFocus: (id: BookID, facesLeft: Bool)?
-    @State private var shelfFocusSettled = true
+    @State private var shelfFocusID: BookID?
+    @State private var shelfRowMoving = false
     /// True only once the expand/collapse animation has settled. The
     /// cover-to-reader zoom source renders its own copy of a cover, and that
     /// copy animates on its own when the source is attached or removed — which
@@ -111,7 +111,7 @@ struct LibraryView: View {
             }
             .onChange(of: selectedBook) { _, book in
                 readerVisible = book != nil
-                if book == nil, isExpanded || isSearching { shelfFocus = nil }
+                if book == nil, isExpanded || isSearching { shelfFocusID = nil }
             }
             .alert("导入失败", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) { Button("好") {} } message: { Text(model.errorMessage ?? "") }
             .alert("这本书已经在书库中", isPresented: Binding(get: { model.duplicateTitle != nil }, set: { if !$0 { model.duplicateTitle = nil } })) { Button("好") {} } message: { Text(model.duplicateTitle ?? "") }
@@ -241,14 +241,11 @@ struct LibraryView: View {
 
     // MARK: - Collapsed shelf
 
-    private static let spineSlotWidth: CGFloat = 44
-    private static let spineGap: CGFloat = 4
-
     @ViewBuilder
     private func collapsedShelf(_ model: LibraryModel, width: CGFloat, height: CGFloat) -> some View {
         let books = model.visibleBooks
         let currentID = model.currentBook?.id
-        let focusIndex = books.firstIndex { $0.id == shelfFocus?.id }
+        let focusIndex = books.firstIndex { $0.id == shelfFocusID }
             ?? books.firstIndex { $0.id == currentID }
         let stageWidth = min(420, max(0, width - 2 * ElsepageTheme.Spacing.pageInset))
 
@@ -257,11 +254,29 @@ struct LibraryView: View {
             if let focusIndex, stageWidth > 0 {
                 let sideCapacity = stageWidth >= 340 ? 2 : (stageWidth >= 220 ? 1 : 0)
                 let sideCount = min(sideCapacity, books.count / 2)
-                let sideWidth = sideCount > 0 ? CGFloat(sideCount) * Self.spineSlotWidth + Self.spineGap : 0
-                let coverWidth = min(dynamicTypeSize.isAccessibilitySize ? 132 : 180, stageWidth - 2 * sideWidth)
+                let sideWidth = sideCount > 0
+                    ? CGFloat(sideCount) * LibraryShelfRow.slotWidth + LibraryShelfRow.coverGap
+                    : 0
+                // Leave a glimpse of the next spine when the row extends past the visible slots.
+                let edgePeek: CGFloat = sideCount > 0 && books.count > sideCount + 1 ? 10 : 0
+                let coverWidth = min(
+                    dynamicTypeSize.isAccessibilitySize ? 132 : 180,
+                    stageWidth - 2 * (sideWidth + edgePeek)
+                )
 
-                shelfRow(books, focusIndex: focusIndex, sideCount: sideCount, coverWidth: coverWidth)
-                    .frame(width: stageWidth)
+                LibraryShelfRow(
+                    books: books,
+                    focusIndex: focusIndex,
+                    focusedID: $shelfFocusID,
+                    isMoving: $shelfRowMoving,
+                    width: stageWidth,
+                    coverWidth: coverWidth,
+                    model: model,
+                    namespace: bookTransitionNamespace,
+                    zoomEnabled: shelfSettled && !isExpanded,
+                    open: openShelfBook,
+                    accessibilityLabel: accessibilityLabel(for:)
+                )
                 shelfDetails(books[focusIndex], coverWidth: coverWidth)
                     .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
             }
@@ -278,92 +293,9 @@ struct LibraryView: View {
         .frame(maxWidth: .infinity, minHeight: max(0, height) + 1, alignment: .top)
     }
 
-    private func shelfRow(
-        _ books: [Book],
-        focusIndex: Int,
-        sideCount: Int,
-        coverWidth: CGFloat
-    ) -> some View {
-        let leftCount = min(sideCount, (books.count - 1) / 2)
-        let rightCount = min(sideCount, books.count / 2)
-        let row = (-leftCount...rightCount).map { slot in
-            // Wrapping keeps the selected book in the middle at either end of the library.
-            (slot: slot, book: books[(focusIndex + slot + books.count) % books.count])
-        }
-
-        return ZStack(alignment: .bottom) {
-            ForEach(row, id: \.book.id) { entry in
-                let isFocused = entry.slot == 0
-                let facesLeft = isFocused ? (shelfFocus?.facesLeft ?? false) : entry.slot < 0
-                let distance = coverWidth / 2 + Self.spineGap
-                    + Self.spineSlotWidth * (CGFloat(abs(entry.slot)) - 0.5)
-
-                shelfBookButton(
-                    entry.book,
-                    isFocused: isFocused,
-                    coverWidth: isFocused ? coverWidth : coverWidth * 0.82,
-                    facesLeft: facesLeft
-                )
-                .offset(x: isFocused ? 0 : (facesLeft ? -distance : distance))
-                .zIndex(isFocused ? 1 : 0)
-                .transition(.opacity)
-            }
-        }
-        .frame(height: coverWidth / ElsepageBookCoverMetrics.aspectRatio, alignment: .bottom)
-        .environment(\.layoutDirection, .leftToRight)
-        .padding(.bottom, 17)
-    }
-
-    private func shelfBookButton(_ book: Book, isFocused: Bool, coverWidth: CGFloat, facesLeft: Bool) -> some View {
-        Button {
-            if isFocused {
-                openShelfBook(book)
-            } else {
-                focusShelfBook(book, fromLeft: facesLeft)
-            }
-        } label: {
-            LibraryShelfBook(
-                book: book,
-                image: model.cover(for: book),
-                namespace: bookTransitionNamespace,
-                zoomActive: isFocused && shelfFocusSettled && shelfSettled && !isExpanded,
-                facesLeft: facesLeft,
-                coverWidth: coverWidth,
-                turn: isFocused ? 0 : 87
-            )
-            .frame(width: isFocused ? coverWidth : Self.spineSlotWidth)
-            .frame(minHeight: 44, alignment: .bottom)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button(role: .destructive) { model.pendingDeletion = book } label: {
-                Label("从书架移除", systemImage: "trash")
-            }
-        }
-        .accessibilityLabel(accessibilityLabel(for: book))
-        .accessibilityHint(isFocused ? Text("打开并继续阅读") : Text("将这本书移到中央"))
-        .accessibilitySortPriority(isFocused ? 1 : 0)
-        .accessibilityAction(named: "移除这本书") { model.pendingDeletion = book }
-        .task(id: book.id) { await model.loadCover(for: book) }
-    }
-
-    private func focusShelfBook(_ book: Book, fromLeft: Bool) {
-        guard shelfFocusSettled else { return }
-        guard !reduceMotion else {
-            shelfFocus = (book.id, fromLeft)
-            return
-        }
-        shelfFocusSettled = false
-        withAnimation(.easeInOut(duration: 0.38)) {
-            shelfFocus = (book.id, fromLeft)
-        } completion: {
-            shelfFocusSettled = true
-        }
-    }
-
     private func openShelfBook(_ book: Book) {
-        guard shelfFocusSettled else { return }
+        guard !shelfRowMoving else { return }
+        shelfFocusID = book.id
         Haptics.bookPulled()
         selectedBook = book
     }
@@ -381,7 +313,7 @@ struct LibraryView: View {
                         .font(.system(.title2, design: .serif, weight: .semibold))
                         .foregroundStyle(Color.elsepageTextPrimary)
                         .multilineTextAlignment(.center)
-                        .lineLimit(2)
+                        .lineLimit(2, reservesSpace: true)
 
                     Text(authorName(book))
                         .font(.subheadline)
@@ -665,7 +597,7 @@ struct LibraryView: View {
     /// The threshold sits past the rubber-band a normal flick reaches, and
     /// `shelfSettled` keeps one gesture from firing twice.
     private func followShelfEdge(_ edge: ShelfEdge) {
-        guard shelfSettled, !isSearching else { return }
+        guard shelfSettled, !isSearching, !shelfRowMoving else { return }
         if !isExpanded, edge.bottom > 90 {
             toggleShelf(to: true)
         } else if isExpanded, edge.top < -90 {

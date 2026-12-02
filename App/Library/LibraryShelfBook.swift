@@ -2,22 +2,14 @@ import LibraryCore
 import SwiftUI
 
 /// The front pivots at its seam with the spine, so they stay joined as the book turns.
-struct LibraryShelfBook: View, Animatable {
+struct LibraryShelfBook: View {
     let book: Book
     let image: UIImage?
     let namespace: Namespace.ID
     let zoomActive: Bool
     let facesLeft: Bool
-    nonisolated var coverWidth: CGFloat
-    nonisolated var turn: Double
-
-    nonisolated var animatableData: AnimatablePair<CGFloat, Double> {
-        get { AnimatablePair(coverWidth, turn) }
-        set {
-            coverWidth = newValue.first
-            turn = newValue.second
-        }
-    }
+    let coverWidth: CGFloat
+    let turn: Double
 
     private var seed: Int { Int(book.id.rawValue.uuid.0) }
     private var height: CGFloat { coverWidth / ElsepageBookCoverMetrics.aspectRatio }
