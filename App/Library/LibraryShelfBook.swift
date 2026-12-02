@@ -19,32 +19,22 @@ struct LibraryShelfBook: View {
     private var cornerRadius: CGFloat { min(3, coverWidth * 0.022) }
 
     var body: some View {
-        let radians = turn * .pi / 180
-        let frontWidth = coverWidth * CGFloat(cos(radians))
-        let depth = CGFloat(abs(sin(radians)))
-        let spineWidth = min(25, coverWidth * 0.2) * depth
-        let footprint = frontWidth + spineWidth
-        let facing: CGFloat = facesLeft ? -1 : 1
+        let projection = ShelfBookProjection(coverWidth: coverWidth, height: height, turn: turn, facesLeft: facesLeft)
 
         ZStack {
-            if spineWidth >= 1 {
-                spine(width: spineWidth)
-                    .opacity(min(1, spineWidth / 6))
-                    .offset(x: -facing * frontWidth / 2)
+            if projection.spineWidth >= 1 {
+                spine(width: projection.spineWidth)
+                    .opacity(min(1, projection.spineWidth / 6))
+                    .offset(x: projection.spineOffset)
             }
 
-            cover(depth: depth)
-                .rotation3DEffect(
-                    .degrees(Double(facing) * turn),
-                    axis: (x: 0, y: 1, z: 0),
-                    anchor: facesLeft ? .trailing : .leading,
-                    perspective: 0.22
-                )
-                .offset(x: facing * (spineWidth - frontWidth + coverWidth) / 2)
+            cover(depth: projection.depth)
+                .projectionEffect(projection.coverTransform)
+                .offset(x: projection.coverOffset)
         }
-        .frame(width: footprint, height: height)
+        .frame(width: projection.layoutWidth, height: height)
         .background(alignment: .bottom) {
-            groundShadow(width: footprint, length: min(27, height * 0.105))
+            groundShadow(projection: projection, length: min(27, height * 0.105))
         }
         .accessibilityHidden(true)
     }
@@ -141,38 +131,106 @@ struct LibraryShelfBook: View {
             }
     }
 
-    private func groundShadow(width: CGFloat, length: CGFloat) -> some View {
-        Canvas { context, size in
-            let foot = CGPoint(x: size.width / 2, y: 5)
-            let far = CGPoint(x: foot.x + length * 0.40, y: foot.y + length)
-            let nearHalf = width * 0.48
-            let farHalf = width * 0.43
-            let cast = Path { path in
-                path.move(to: CGPoint(x: foot.x - nearHalf, y: foot.y))
-                path.addLine(to: CGPoint(x: foot.x + nearHalf, y: foot.y))
-                path.addLine(to: CGPoint(x: far.x + farHalf, y: far.y))
-                path.addLine(to: CGPoint(x: far.x - farHalf, y: far.y))
-                path.closeSubpath()
+    private func groundShadow(projection: ShelfBookProjection, length: CGFloat) -> some View {
+        let aboveBaseline = 5 + max(0, -projection.farCorner.y)
+        return Canvas { context, size in
+            let edge = projection.bottomEdge.map { point in
+                CGPoint(x: point.x + size.width / 2, y: point.y + aboveBaseline)
             }
             context.drawLayer { light in
                 light.addFilter(.blur(radius: 2.8))
-                light.fill(
-                    cast,
+                let direction = CGVector(dx: length * 0.30, dy: length)
+                for (start, end) in zip(edge, edge.dropFirst()) {
+                    drawCast(from: start, to: end, direction: direction, in: light)
+                }
+            }
+            context.drawLayer { ambient in
+                ambient.addFilter(.blur(radius: 0.9))
+                let near = facesLeft ? edge[2] : edge[0]
+                let far = facesLeft ? edge[0] : edge[2]
+                let fade = 0.20 - 0.17 * Double(projection.depth)
+                ambient.stroke(
+                    Path { $0.addLines(edge) },
                     with: .linearGradient(
-                        Gradient(colors: [.black.opacity(0.24), .black.opacity(0.15), .clear]),
-                        startPoint: foot,
-                        endPoint: far
-                    )
+                        Gradient(colors: [.black.opacity(0.20), .black.opacity(fade)]),
+                        startPoint: near,
+                        endPoint: CGPoint(x: far.x, y: near.y)
+                    ),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
                 )
             }
-            context.drawLayer { contact in
-                contact.addFilter(.blur(radius: 0.8))
-                let edge = CGRect(x: foot.x - width * 0.44, y: foot.y - 0.6, width: width * 0.88, height: 1.9)
-                contact.fill(Path(roundedRect: edge, cornerRadius: 0.8), with: .color(.black.opacity(0.29)))
-            }
         }
-        .frame(width: width + 30, height: Self.shadowClearance + 5)
+        .frame(width: projection.layoutWidth + 30, height: Self.shadowClearance + aboveBaseline)
         .offset(y: Self.shadowClearance)
         .allowsHitTesting(false)
+    }
+
+    private func drawCast(from start: CGPoint, to end: CGPoint, direction: CGVector, in context: GraphicsContext) {
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let length = hypot(dx, dy)
+        guard length > 0.5 else { return }
+
+        // Fade perpendicular to the contact edge so the far edge of each
+        // strip reaches zero opacity, including along a receding cover.
+        let normal = CGVector(dx: -dy / length, dy: dx / length)
+        let falloff = normal.dx * direction.dx + normal.dy * direction.dy
+        let cast = Path { path in
+            path.addLines([
+                start, end,
+                CGPoint(x: end.x + direction.dx, y: end.y + direction.dy),
+                CGPoint(x: start.x + direction.dx, y: start.y + direction.dy)
+            ])
+            path.closeSubpath()
+        }
+        context.fill(
+            cast,
+            with: .linearGradient(
+                Gradient(colors: [.black.opacity(0.18), .black.opacity(0.09), .clear]),
+                startPoint: start,
+                endPoint: CGPoint(x: start.x + normal.dx * falloff, y: start.y + normal.dy * falloff)
+            )
+        )
+    }
+}
+
+/// The rendered cover and its shadow use the same projection and seam.
+private struct ShelfBookProjection {
+    let depth: CGFloat
+    let spineWidth: CGFloat
+    let layoutWidth: CGFloat
+    let spineOffset: CGFloat
+    let coverOffset: CGFloat
+    let coverTransform: ProjectionTransform
+    let farCorner: CGPoint
+    /// Ordered left to right, relative to the center and base of the book.
+    let bottomEdge: [CGPoint]
+
+    init(coverWidth: CGFloat, height: CGFloat, turn: Double, facesLeft: Bool) {
+        let radians = turn * .pi / 180
+        let facing: CGFloat = facesLeft ? -1 : 1
+        let cosine = CGFloat(cos(radians))
+        depth = CGFloat(sin(radians))
+        let frontWidth = coverWidth * cosine
+        spineWidth = min(25, coverWidth * 0.2) * depth
+        layoutWidth = frontWidth + spineWidth
+        spineOffset = -facing * frontWidth / 2
+        coverOffset = facing * (spineWidth - frontWidth + coverWidth) / 2
+
+        let hingeX = facesLeft ? coverWidth : 0
+        let hingeY = height / 2
+        var turnTransform = ProjectionTransform()
+        turnTransform.m11 = cosine
+        turnTransform.m13 = facing * 0.22 * depth / coverWidth
+        coverTransform = ProjectionTransform(CGAffineTransform(translationX: -hingeX, y: -hingeY))
+            .concatenating(turnTransform)
+            .concatenating(ProjectionTransform(CGAffineTransform(translationX: hingeX, y: hingeY)))
+
+        let leftInView = coverOffset - coverWidth / 2
+        let farOnCover = CGPoint(x: facesLeft ? 0 : coverWidth, y: height).applying(coverTransform)
+        farCorner = CGPoint(x: farOnCover.x + leftInView, y: farOnCover.y - height)
+        let seam = CGPoint(x: hingeX + leftInView, y: 0)
+        let outsideSpine = CGPoint(x: -facing * layoutWidth / 2, y: 0)
+        bottomEdge = facesLeft ? [farCorner, seam, outsideSpine] : [outsideSpine, seam, farCorner]
     }
 }
