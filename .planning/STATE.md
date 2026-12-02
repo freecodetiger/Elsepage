@@ -12,7 +12,7 @@ See: .planning/PROJECT.md (updated 2026-08-29)
 Phase: 6 of 11 (习惯打磨与偏差批量修)
 Plan: Phase 6 执行中 (v0.5 最后一个 phase)
 Status: In progress
-Last activity: 2026-12-02 — Quick task 261202-jir 书架立体布局代码完成，真机视觉验收待用户
+Last activity: 2026-12-02 — Quick task 261202-l4m 折叠书架横滑选书代码完成，真机验收待用户
 
 Progress: [█████░░░░░] 50% (10/22 plans)
 
@@ -81,6 +81,8 @@ Resume file: .planning/phases/19-brain-observability/19-SUMMARY.md
 - [ ] Phase 19: Evaluation / Observability
 
 ## Quick Tasks Completed
+
+- 2026-12-02：折叠书架支持左右滑动、逐本吸附、跟手转向及返回保留选中书。提交 `4072a59`，444 项包测试通过，书架视图与新增 UI 用例通过 iOS SDK 类型检查。[执行记录](quick/261202-l4m-add-horizontal-browsing-to-the-collapsed/261202-l4m-SUMMARY.md)
 
 - 2026-12-02：折叠书架改为中央封面与左右外转书脊，逐本绘制短投影，保留展开网格与阅读入口。提交 `9e80974`，416 项 Swift Testing 和 28 项 XCTest 通过，真机待验收。[执行记录](quick/261202-jir-implement-the-bookshelf-perspective-and-/261202-jir-SUMMARY.md)
 
