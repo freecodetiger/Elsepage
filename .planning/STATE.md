@@ -12,7 +12,7 @@ See: .planning/PROJECT.md (updated 2026-08-29)
 Phase: 6 of 11 (习惯打磨与偏差批量修)
 Plan: Phase 6 执行中 (v0.5 最后一个 phase)
 Status: In progress
-Last activity: 2026-12-02 — Quick task 261202-mhp 书架滑动和光影调整，真机验收待用户
+Last activity: 2026-12-02 — Quick task 261202-tll 校准转动时的书底阴影，真机验收待用户
 
 Progress: [█████░░░░░] 50% (10/22 plans)
 
@@ -81,6 +81,8 @@ Resume file: .planning/phases/19-brain-observability/19-SUMMARY.md
 - [ ] Phase 19: Evaluation / Observability
 
 ## Quick Tasks Completed
+
+- 2026-12-02：书底边与接触影共享透视坐标，左右半转样本通过本机渲染检查。提交 `700a833`，444 项包测试与 iOS SDK 类型检查通过。[执行记录](quick/261202-tll-align-bookshelf-contact-shadows-with-pro/261202-tll-SUMMARY.md)
 
 - 2026-12-02：书架使用系统滚动预测并调整书封、页芯与独立方向性投影。提交 `581fe96` 和 `d69c6ba`，444 项包测试与 iOS SDK 类型检查通过。[执行记录](quick/261202-mhp-refine-bookshelf-momentum-materials-and-/261202-mhp-SUMMARY.md)
 
