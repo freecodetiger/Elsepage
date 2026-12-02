@@ -12,7 +12,7 @@ See: .planning/PROJECT.md (updated 2026-08-29)
 Phase: 6 of 11 (习惯打磨与偏差批量修)
 Plan: Phase 6 执行中 (v0.5 最后一个 phase)
 Status: In progress
-Last activity: 2026-12-02 — Quick task 261202-l4m 折叠书架横滑选书代码完成，真机验收待用户
+Last activity: 2026-12-02 — Quick task 261202-m3s 折叠书架纵向布局修复，真机验收待用户
 
 Progress: [█████░░░░░] 50% (10/22 plans)
 
@@ -81,6 +81,8 @@ Resume file: .planning/phases/19-brain-observability/19-SUMMARY.md
 - [ ] Phase 19: Evaluation / Observability
 
 ## Quick Tasks Completed
+
+- 2026-12-02：限制折叠态顶部留白，切换书架模式时从顶部重新建立纵向滚动位置。提交 `1ba98e7`，444 项包测试与 iOS SDK 类型检查通过。[执行记录](quick/261202-m3s-fix-collapsed-bookshelf-vertical-layout-/261202-m3s-SUMMARY.md)
 
 - 2026-12-02：折叠书架支持左右滑动、逐本吸附、跟手转向及返回保留选中书。提交 `4072a59`，444 项包测试通过，书架视图与新增 UI 用例通过 iOS SDK 类型检查。[执行记录](quick/261202-l4m-add-horizontal-browsing-to-the-collapsed/261202-l4m-SUMMARY.md)
 
