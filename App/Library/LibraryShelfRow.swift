@@ -77,22 +77,21 @@ struct LibraryShelfRow: View {
         .frame(width: width, height: bookHeight + shadowClearance)
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .scrollTargetBehavior(ShelfSnap(
-            stride: scrollStride,
-            liveOffset: scrollOffset,
-            endOffset: endOffset
-        ))
+        .scrollTargetBehavior(ShelfSnap(stride: scrollStride, endOffset: endOffset))
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.contentOffset.x + geometry.contentInsets.leading
         } action: { _, offset in
             scrollOffset = offset
         }
-        .onScrollPhaseChange { _, phase, context in
+        .onScrollPhaseChange { previous, phase, context in
             switch phase {
             case .idle:
                 if isMoving {
-                    finishScroll(at: context.geometry.contentOffset.x + context.geometry.contentInsets.leading)
+                    finishScroll(
+                        at: context.geometry.contentOffset.x + context.geometry.contentInsets.leading,
+                        interrupted: previous == .tracking
+                    )
                 }
             case .tracking:
                 // A finger on a still cover can tap it. A finger that stops
@@ -107,11 +106,6 @@ struct LibraryShelfRow: View {
         }
         .onChange(of: scrollStride) {
             align(to: focusIndex)
-        }
-        .onChange(of: focusIndex) { _, index in
-            if !isMoving, abs(scrollOffset - CGFloat(index) * scrollStride) > 1 {
-                align(to: index)
-            }
         }
         .onAppear { align(to: focusIndex) }
         .onDisappear { isMoving = false }
@@ -128,7 +122,7 @@ struct LibraryShelfRow: View {
         return ZStack(alignment: .bottom) {
             ForEach(visible, id: \.book.id) { entry in
                 let distance = CGFloat(entry.index) - center
-                let x = distance * Self.slotWidth + spread * max(-1, min(1, distance))
+                let x = distance * Self.slotWidth + spread * spreadFraction(at: distance)
                 let faceDistance = reduceMotion ? CGFloat(entry.index - focusIndex) : distance
                 let turnProgress = min(1, abs(faceDistance) / 0.8)
                 // Turn early enough to keep the cover clear of the next spine.
@@ -148,6 +142,16 @@ struct LibraryShelfRow: View {
         }
         .frame(width: width, height: bookHeight, alignment: .bottom)
         .padding(.bottom, shadowClearance)
+    }
+
+    private func spreadFraction(at distance: CGFloat) -> CGFloat {
+        let magnitude = abs(distance)
+        if magnitude <= 0.75 { return distance }
+        let progress = min(1, (magnitude - 0.75) / 0.25)
+        // Keep the center under the finger. Ease into the denser side spacing
+        // so a spine's speed changes smoothly as it crosses into that area.
+        let eased = progress + progress * progress * (1 - progress)
+        return (distance < 0 ? -1 : 1) * (0.75 + 0.25 * eased)
     }
 
     private func bookButton(_ book: Book, index: Int, facesLeft: Bool, turn: Double, width: CGFloat) -> some View {
@@ -194,19 +198,20 @@ struct LibraryShelfRow: View {
             align(to: index)
             focusedID = books[index].id
         } else {
-            withAnimation(.easeOut(duration: 0.28)) {
+            withAnimation(.smooth(duration: 0.30)) {
                 scrollPosition.scrollTo(x: offset)
             }
         }
     }
 
-    private func finishScroll(at offset: CGFloat) {
-        let center = min(endOffset, max(0, offset)) / scrollStride
-        let index = Int(center.rounded())
-        let snappedOffset = CGFloat(index) * scrollStride
-        scrollOffset = snappedOffset
-        if abs(offset - snappedOffset) > 1 {
-            scrollPosition.scrollTo(x: snappedOffset)
+    private func finishScroll(at offset: CGFloat, interrupted: Bool) {
+        scrollOffset = offset
+        let index = Int((min(endOffset, max(0, offset)) / scrollStride).rounded())
+        let target = CGFloat(index) * scrollStride
+        if interrupted, abs(offset - target) > 1 {
+            // Holding a finger down during deceleration can stop between books.
+            select(index)
+            if !reduceMotion { return }
         }
         focusedID = books[index].id
         isMoving = false
@@ -222,17 +227,11 @@ struct LibraryShelfRow: View {
 
 private struct ShelfSnap: ScrollTargetBehavior {
     let stride: CGFloat
-    let liveOffset: CGFloat
     let endOffset: CGFloat
 
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        // Limit momentum after release so a flick still lands near the books
-        // the user dragged past. The drag itself can cover any distance.
-        let coast = stride * 0.75
-        let projected = context.velocity.dx == 0
-            ? target.rect.minX
-            : min(liveOffset + coast, max(liveOffset - coast, target.rect.minX))
-        let snapped = (projected / stride).rounded() * stride
+        // Quantize the system's predicted resting position before deceleration.
+        let snapped = (target.rect.minX / stride).rounded() * stride
         target.rect.origin.x = min(endOffset, max(0, snapped))
         target.anchor = .topLeading
     }
