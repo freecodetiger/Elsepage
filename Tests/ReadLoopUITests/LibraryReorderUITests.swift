@@ -48,6 +48,13 @@ final class LibraryReorderUITests: XCTestCase {
     /// The grid, not the current-reading row: the row is a single card outside
     /// the drag surface and keeps its context menu.
     private func gridBook() throws -> XCUIElement {
+        let expand = app.buttons["全部书籍"]
+        guard expand.waitForExistence(timeout: 10) else {
+            throw XCTSkip("测试书架没有可展开的书籍")
+        }
+        expand.tap()
+        XCTAssertTrue(app.buttons["收拢书架"].waitForExistence(timeout: 5))
+
         let cells = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "测试作者"))
         guard cells.count > 1 else {
             throw XCTSkip("网格里少于两本书；先导入多本测试书")

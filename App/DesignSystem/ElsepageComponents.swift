@@ -110,6 +110,16 @@ enum ElsepageBookCoverMetrics {
     static let shadowColor = ElsepageTheme.Shadow.coverColor
     static let shadowRadius = ElsepageTheme.Shadow.coverRadius
     static let shadowY = ElsepageTheme.Shadow.coverY
+
+    static func palette(seed: Int) -> [Color] {
+        let palettes: [[Color]] = [
+            [Color(red: 0.25, green: 0.29, blue: 0.25), Color(red: 0.39, green: 0.45, blue: 0.38)],
+            [Color(red: 0.36, green: 0.22, blue: 0.18), Color(red: 0.57, green: 0.37, blue: 0.30)],
+            [Color(red: 0.31, green: 0.29, blue: 0.20), Color(red: 0.49, green: 0.46, blue: 0.34)],
+            [Color(red: 0.21, green: 0.28, blue: 0.29), Color(red: 0.38, green: 0.47, blue: 0.47)]
+        ]
+        return palettes[Int(seed.magnitude % UInt(palettes.count))]
+    }
 }
 
 struct ElsepageBookCover: View {
@@ -145,16 +155,6 @@ struct ElsepageBookCover: View {
 
     private var size: CGSize {
         CGSize(width: width, height: width / ElsepageBookCoverMetrics.aspectRatio)
-    }
-
-    private var palette: [Color] {
-        let palettes: [[Color]] = [
-            [Color(red: 0.25, green: 0.29, blue: 0.25), Color(red: 0.39, green: 0.45, blue: 0.38)],
-            [Color(red: 0.36, green: 0.22, blue: 0.18), Color(red: 0.57, green: 0.37, blue: 0.30)],
-            [Color(red: 0.31, green: 0.29, blue: 0.20), Color(red: 0.49, green: 0.46, blue: 0.34)],
-            [Color(red: 0.21, green: 0.28, blue: 0.29), Color(red: 0.38, green: 0.47, blue: 0.47)]
-        ]
-        return palettes[abs(seed) % palettes.count]
     }
 
     /// A real cover already carries its own title and artwork; stamping the EPUB
@@ -198,7 +198,11 @@ struct ElsepageBookCover: View {
                 .resizable()
                 .scaledToFill()
         } else {
-            LinearGradient(colors: palette, startPoint: .topLeading, endPoint: .bottomTrailing)
+            LinearGradient(
+                colors: ElsepageBookCoverMetrics.palette(seed: seed),
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
         }
     }
 
