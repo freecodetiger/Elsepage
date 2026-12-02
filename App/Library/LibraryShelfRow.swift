@@ -59,7 +59,7 @@ struct LibraryShelfRow: View {
     private var scrollStride: CGFloat { Self.stride(for: coverWidth) }
     private var endOffset: CGFloat { CGFloat(books.count - 1) * scrollStride }
     private var bookHeight: CGFloat { coverWidth / ElsepageBookCoverMetrics.aspectRatio }
-    private var shadowClearance: CGFloat { 17 }
+    private var shadowClearance: CGFloat { LibraryShelfBook.shadowClearance }
     private var spread: CGFloat { scrollStride - Self.slotWidth }
 
     var body: some View {
@@ -168,6 +168,7 @@ struct LibraryShelfRow: View {
             LibraryShelfBook(
                 book: book,
                 image: model.cover(for: book),
+                bindingColor: model.spineColor(for: book),
                 namespace: namespace,
                 zoomActive: isFocused && zoomEnabled && !isMoving,
                 facesLeft: facesLeft,

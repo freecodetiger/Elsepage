@@ -130,6 +130,7 @@ struct ElsepageBookCover: View {
     let author: String?
     let seed: Int
     let showsShadow: Bool
+    let cornerRadius: CGFloat
     /// Rendered width; height always follows the 2:3 cover ratio. It is passed
     /// in rather than negotiated because a resizable `Image` reports its own
     /// pixel size as its ideal size — so a cover that is allowed to size itself
@@ -143,7 +144,8 @@ struct ElsepageBookCover: View {
         author: String?,
         seed: Int,
         showsShadow: Bool = true,
-        width: CGFloat
+        width: CGFloat,
+        cornerRadius: CGFloat = ElsepageBookCoverMetrics.cornerRadius
     ) {
         self.image = image
         self.title = title
@@ -151,6 +153,7 @@ struct ElsepageBookCover: View {
         self.seed = seed
         self.showsShadow = showsShadow
         self.width = width
+        self.cornerRadius = cornerRadius
     }
 
     private var size: CGSize {
@@ -222,7 +225,7 @@ struct ElsepageBookCover: View {
         }
         .frame(width: size.width, height: size.height)
         .clipShape(
-            RoundedRectangle(cornerRadius: ElsepageBookCoverMetrics.cornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         )
         .shadow(
             color: showsShadow ? ElsepageBookCoverMetrics.shadowColor : .clear,

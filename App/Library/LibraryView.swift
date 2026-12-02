@@ -671,6 +671,7 @@ struct ZoomSource<ID: Hashable>: ViewModifier {
     let id: ID
     let namespace: Namespace.ID
     let active: Bool
+    var cornerRadius = ElsepageBookCoverMetrics.cornerRadius
 
     func body(content: Content) -> some View {
         if active {
@@ -678,7 +679,7 @@ struct ZoomSource<ID: Hashable>: ViewModifier {
                 source
                     .clipShape(
                         RoundedRectangle(
-                            cornerRadius: ElsepageBookCoverMetrics.cornerRadius,
+                            cornerRadius: cornerRadius,
                             style: .continuous
                         )
                     )
