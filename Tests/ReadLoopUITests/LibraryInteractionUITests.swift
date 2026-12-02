@@ -71,4 +71,20 @@ final class LibraryInteractionUITests: XCTestCase {
         XCTAssertEqual(center.frame.minY, restingY, accuracy: 4, "收拢应恢复折叠书架的位置")
         XCTAssertTrue(expand.isHittable)
     }
+
+    func testShortVerticalSwipeExpandsAndCollapsesTheShelf() {
+        let center = app.buttons["library.shelf.center"]
+        XCTAssertTrue(center.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["全部书籍"].waitForExistence(timeout: 10))
+        let cover = center.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        cover.press(forDuration: 0.02, thenDragTo: cover.withOffset(CGVector(dx: 0, dy: -72)),
+                    withVelocity: .fast, thenHoldForDuration: 0)
+
+        let collapse = app.buttons["收拢书架"]
+        XCTAssertTrue(collapse.waitForExistence(timeout: 5), "短上滑应展开网格")
+        let gridTop = collapse.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        gridTop.press(forDuration: 0.02, thenDragTo: gridTop.withOffset(CGVector(dx: 0, dy: 72)),
+                      withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(center.waitForExistence(timeout: 5), "网格顶部短下拉应恢复书架")
+    }
 }

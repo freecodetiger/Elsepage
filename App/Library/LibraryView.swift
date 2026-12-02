@@ -17,6 +17,11 @@ struct LibraryView: View {
     @State private var showsSettings = false
     /// Expanding the shelf changes its layout in place.
     @State private var isExpanded = false
+    @State private var shelfExpansion: CGFloat = 0
+    @State private var shelfPanActive = false
+    @State private var gridAtTop = true
+    @State private var collapsedCoverFrame: ShelfCoverFrame?
+    @State private var expandedCoverFrame: ShelfCoverFrame?
     @State private var shelfFocusID: BookID?
     @State private var shelfRowMoving = false
     /// True only once the expand/collapse animation has settled. The
@@ -189,52 +194,109 @@ struct LibraryView: View {
         !model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private enum ShelfPresentation: Hashable {
-        case collapsed, expanded, search
-    }
-
-    private var shelfPresentation: ShelfPresentation {
-        if isSearching { return .search }
-        return isExpanded ? .expanded : .collapsed
-    }
-
     private func bookList(_ model: LibraryModel) -> some View {
         GeometryReader { proxy in
-            let presentation = shelfPresentation
-            ScrollView {
-                switch presentation {
-                case .search:
+            if isSearching {
+                ScrollView {
                     searchResults(model, width: proxy.size.width)
-                case .collapsed:
-                    collapsedShelf(model, width: proxy.size.width, height: proxy.size.height)
-                case .expanded:
-                    expandedShelf(model, width: proxy.size.width)
                 }
+                .defaultScrollAnchor(.top, for: .initialOffset)
+            } else {
+                shelfViewport(model, size: proxy.size)
             }
-            // Pull gestures also work when the shelf fits in the viewport.
-            .scrollBounceBehavior(.always, axes: .vertical)
-            .defaultScrollAnchor(.top, for: .initialOffset)
-            .onScrollGeometryChange(for: ShelfEdge.self) { geometry in
-                ShelfEdge(
-                    // Negative while the finger pulls past the top.
-                    top: geometry.contentOffset.y + geometry.contentInsets.top,
-                    bottom: geometry.contentOffset.y + geometry.containerSize.height
-                        - geometry.contentInsets.bottom - geometry.contentSize.height
-                )
-            } action: { _, edge in
-                guard presentation == shelfPresentation else { return }
-                followShelfEdge(edge)
-            }
-            // The incoming mode starts at the top with its own content size.
-            .id(presentation)
-            .transition(.opacity)
         }
+    }
+
+    private func shelfViewport(_ model: LibraryModel, size: CGSize) -> some View {
+        let progress = shelfExpansion
+        let travel = reduceMotion ? 0 : ShelfModeMotion.travel
+        let focused = model.books.first { $0.id == shelfFocusID } ?? model.currentBook
+        let cover = movingCover(for: focused, in: size)
+
+        return ZStack(alignment: .top) {
+            if isExpanded || !shelfSettled {
+                ScrollView {
+                    expandedShelf(model, width: size.width, trackedBookID: focused?.id, hiddenBookID: cover?.book.id)
+                }
+                .coordinateSpace(name: ShelfModeSpace.expanded)
+                .defaultScrollAnchor(.top, for: .initialOffset)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentOffset.y + geometry.contentInsets.top <= 1
+                } action: { _, atTop in
+                    gridAtTop = atTop
+                }
+                .opacity(progress * (2 - progress))
+                .offset(y: travel * (1 - progress))
+                .allowsHitTesting(shelfSettled && isExpanded)
+                .accessibilityHidden(!shelfSettled || !isExpanded)
+            }
+
+            if !isExpanded || !shelfSettled {
+                ScrollView {
+                    collapsedShelf(model, width: size.width, height: size.height, hideCover: cover != nil)
+                }
+                .coordinateSpace(name: ShelfModeSpace.collapsed)
+                .defaultScrollAnchor(.top, for: .initialOffset)
+                .scrollBounceBehavior(.always, axes: .vertical)
+                .opacity(1 - progress)
+                .offset(y: -travel * 0.52 * progress)
+                .allowsHitTesting(shelfSettled && !isExpanded)
+                .accessibilityHidden(!shelfSettled || isExpanded)
+            }
+
+            if let cover {
+                coverDuringTransition(cover, progress: progress, travel: travel)
+            }
+        }
+        // Limit both scroll views to the actual viewport, even while they overlap.
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .clipped()
+        .contentShape(Rectangle())
+        .gesture(ShelfModePan(
+            expanded: isExpanded,
+            canStart: shelfSettled && !shelfRowMoving && !model.isDraggingBook
+                && (isExpanded ? gridAtTop : model.books.count > 1),
+            begin: beginShelfPan,
+            change: updateShelfPan,
+            end: endShelfPan,
+            cancel: cancelShelfPan
+        ))
+    }
+
+    private func movingCover(for book: Book?, in size: CGSize) -> ShelfMovingCover? {
+        guard !shelfSettled, !reduceMotion, let book,
+              let collapsedCoverFrame, collapsedCoverFrame.bookID == book.id,
+              let expandedCoverFrame, expandedCoverFrame.bookID == book.id,
+              CGRect(origin: .zero, size: size).intersects(expandedCoverFrame.rect) else { return nil }
+        return ShelfMovingCover(book: book, collapsed: collapsedCoverFrame.rect, expanded: expandedCoverFrame.rect)
+    }
+
+    private func coverDuringTransition(_ cover: ShelfMovingCover, progress: CGFloat, travel: CGFloat) -> some View {
+        let start = cover.collapsed
+        let end = cover.expanded
+        let width = start.width + (end.width - start.width) * progress
+        let overlapLift = travel * 0.08 * progress * (1 - progress) * 4
+
+        return ElsepageBookCover(
+            image: model.cover(for: cover.book),
+            title: cover.book.title,
+            author: cover.book.author,
+            seed: Int(cover.book.id.rawValue.uuid.0),
+            width: width,
+            cornerRadius: 3 + (ElsepageBookCoverMetrics.cornerRadius - 3) * progress
+        )
+        .position(
+            x: start.midX + (end.midX - start.midX) * progress,
+            y: start.midY + (end.midY - start.midY) * progress - overlapLift
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     // MARK: - Collapsed shelf
 
     @ViewBuilder
-    private func collapsedShelf(_ model: LibraryModel, width: CGFloat, height: CGFloat) -> some View {
+    private func collapsedShelf(_ model: LibraryModel, width: CGFloat, height: CGFloat, hideCover: Bool) -> some View {
         let books = model.visibleBooks
         let currentID = model.currentBook?.id
         let focusIndex = books.firstIndex { $0.id == shelfFocusID }
@@ -265,9 +327,22 @@ struct LibraryView: View {
                     model: model,
                     namespace: bookTransitionNamespace,
                     zoomEnabled: shelfSettled && !isExpanded,
+                    hideFocusedCover: hideCover,
                     open: openShelfBook,
                     accessibilityLabel: accessibilityLabel(for:)
                 )
+                .onGeometryChange(for: ShelfCoverFrame.self) { proxy in
+                    let row = proxy.frame(in: .named(ShelfModeSpace.collapsed))
+                    return ShelfCoverFrame(
+                        bookID: books[focusIndex].id,
+                        rect: CGRect(
+                            x: row.midX - coverWidth / 2,
+                            y: row.minY,
+                            width: coverWidth,
+                            height: coverWidth / ElsepageBookCoverMetrics.aspectRatio
+                        )
+                    )
+                } action: { collapsedCoverFrame = $0 }
                 shelfDetails(books[focusIndex], coverWidth: coverWidth)
                     .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
             }
@@ -369,7 +444,12 @@ struct LibraryView: View {
     // MARK: - Expanded shelf
 
     @ViewBuilder
-    private func expandedShelf(_ model: LibraryModel, width: CGFloat) -> some View {
+    private func expandedShelf(
+        _ model: LibraryModel,
+        width: CGFloat,
+        trackedBookID: BookID?,
+        hiddenBookID: BookID?
+    ) -> some View {
         let current = model.currentBook
         let gridBooks = current.map { book in
             model.visibleBooks.filter { $0.id != book.id }
@@ -377,7 +457,7 @@ struct LibraryView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             if let current {
-                expandedCurrentRow(current)
+                expandedCurrentRow(current, trackCover: current.id == trackedBookID, hideCover: current.id == hiddenBookID)
                     .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
             }
 
@@ -395,14 +475,14 @@ struct LibraryView: View {
             .padding(.top, 26)
             .padding(.bottom, 2)
 
-            bookGrid(gridBooks, width: width)
+            bookGrid(gridBooks, width: width, trackedBookID: trackedBookID, hiddenBookID: hiddenBookID)
         }
         .padding(.top, 4)
     }
 
     /// The hero, folded into one quiet line so it anchors the expanded shelf
     /// without competing with the grid.
-    private func expandedCurrentRow(_ book: Book) -> some View {
+    private func expandedCurrentRow(_ book: Book, trackCover: Bool, hideCover: Bool) -> some View {
         let progress = model.progress(for: book) ?? 0
         let showsReflection = nextActionModel.pendingReflection?.book.id == book.id
 
@@ -422,6 +502,15 @@ struct LibraryView: View {
                     )
                     .modifier(ZoomSource(id: book.id, namespace: bookTransitionNamespace, active: shelfSettled && isExpanded))
                     .shadow(color: ElsepageBookCoverMetrics.shadowColor, radius: 4, y: 2)
+                    .opacity(hideCover ? 0 : 1)
+                    .onGeometryChange(for: CGRect?.self) { proxy in
+                        if trackCover {
+                            return proxy.frame(in: .named(ShelfModeSpace.expanded))
+                        }
+                        return nil
+                    } action: { frame in
+                        if let frame { recordExpandedCover(book.id, frame: frame) }
+                    }
 
                     VStack(alignment: .leading, spacing: 5) {
                         Text(book.title)
@@ -575,37 +664,74 @@ struct LibraryView: View {
         .accessibilityLabel("补写上一次阅读的想法")
     }
 
-    private var expandAnimation: Animation? {
-        reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.86)
+    private func beginShelfPan() {
+        guard shelfSettled else { return }
+        shelfPanActive = true
+        beginShelfTransition()
     }
 
-    /// A pull past either end of the scroll opens or closes the shelf.
-    ///
-    /// The collapsed page has nothing below it, so a pull past its bottom opens
-    /// the grid. Pulling past the top of the expanded shelf folds it back up.
-    /// The threshold sits past the rubber-band a normal flick reaches, and
-    /// `shelfSettled` keeps one gesture from firing twice.
-    private func followShelfEdge(_ edge: ShelfEdge) {
-        guard shelfSettled, !isSearching, !shelfRowMoving else { return }
-        if !isExpanded, edge.bottom > 90 {
-            toggleShelf(to: true)
-        } else if isExpanded, edge.top < -90 {
-            toggleShelf(to: false)
-        }
+    private func updateShelfPan(_ distance: CGFloat) {
+        guard shelfPanActive, !reduceMotion else { return }
+        let progress = ShelfModeMotion.progress(distance: distance)
+        shelfExpansion = isExpanded ? 1 - progress : progress
     }
 
-    /// Reattach the reader's zoom source once the new shelf has settled.
+    private func endShelfPan(_ distance: CGFloat, velocity: CGFloat) {
+        guard shelfPanActive else { return }
+        shelfPanActive = false
+        let commits = ShelfModeMotion.commits(distance: distance, velocity: velocity)
+        let progressVelocity = (isExpanded ? -velocity : velocity) / ShelfModeMotion.travel
+        settleShelf(expanded: commits ? !isExpanded : isExpanded, progressVelocity: progressVelocity)
+    }
+
+    private func cancelShelfPan() {
+        guard shelfPanActive else { return }
+        shelfPanActive = false
+        settleShelf(expanded: isExpanded)
+    }
+
     private func toggleShelf(to expanded: Bool) {
         guard shelfSettled, expanded != isExpanded else { return }
+        beginShelfTransition()
+        settleShelf(expanded: expanded)
+    }
+
+    private func beginShelfTransition() {
+        if isExpanded {
+            collapsedCoverFrame = nil
+        } else {
+            expandedCoverFrame = nil
+            gridAtTop = true
+        }
         shelfSettled = false
-        withAnimation(expandAnimation, completionCriteria: .removed) {
-            isExpanded = expanded
+    }
+
+    private func settleShelf(expanded: Bool, progressVelocity: CGFloat = 0) {
+        let target: CGFloat = expanded ? 1 : 0
+        let remaining = target - shelfExpansion
+        let initialVelocity = abs(remaining) > 0.01 ? min(5, max(0, progressVelocity / remaining)) : 0
+        let animation: Animation? = reduceMotion || abs(remaining) <= 0.01
+            ? nil
+            : .interpolatingSpring(duration: 0.34, bounce: 0, initialVelocity: Double(initialVelocity))
+
+        withAnimation(animation, completionCriteria: .removed) {
+            shelfExpansion = target
         } completion: {
+            isExpanded = expanded
             shelfSettled = true
         }
     }
 
-    private func bookGrid(_ books: [Book], width: CGFloat) -> some View {
+    private func recordExpandedCover(_ bookID: BookID, frame: CGRect) {
+        expandedCoverFrame = ShelfCoverFrame(bookID: bookID, rect: frame)
+    }
+
+    private func bookGrid(
+        _ books: [Book],
+        width: CGFloat,
+        trackedBookID: BookID? = nil,
+        hiddenBookID: BookID? = nil
+    ) -> some View {
         LibraryGridView(
             books: books,
             cover: { model.cover(for: $0) },
@@ -620,7 +746,10 @@ struct LibraryView: View {
             trashZone: model.trashZoneFrame,
             moveBook: { model.moveBook($0.id, by: $1) },
             accessibilityLabel: { accessibilityLabel(for: $0) },
-            containerWidth: width
+            containerWidth: width,
+            trackedCoverID: trackedBookID,
+            hiddenCoverID: hiddenBookID,
+            onCoverFrame: recordExpandedCover
         )
     }
 
@@ -695,11 +824,19 @@ struct ZoomSource<ID: Hashable>: ViewModifier {
     }
 }
 
-/// How far the shelf is pulled past its ends, in points. `bottom` is positive
-/// while the finger drags past the last row.
-private struct ShelfEdge: Equatable {
-    var top: CGFloat
-    var bottom: CGFloat
+enum ShelfModeSpace {
+    case collapsed, expanded
+}
+
+private struct ShelfCoverFrame: Equatable {
+    let bookID: BookID
+    let rect: CGRect
+}
+
+private struct ShelfMovingCover {
+    let book: Book
+    let collapsed: CGRect
+    let expanded: CGRect
 }
 
 private struct BookZoomNavigationTransition<ID: Hashable>: ViewModifier {

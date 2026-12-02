@@ -33,6 +33,9 @@ struct LibraryGridView: View {
     /// a flexible one, so the grid needs to know it up front — see
     /// `ElsepageBookCover.width`.
     let containerWidth: CGFloat
+    var trackedCoverID: BookID? = nil
+    var hiddenCoverID: BookID? = nil
+    var onCoverFrame: ((BookID, CGRect) -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -315,6 +318,15 @@ struct LibraryGridView: View {
             width: coverWidth
         )
         .modifier(GridZoomSource(id: book.id, namespace: transitionNamespace, active: zoomActive))
+        .opacity(hiddenCoverID == book.id ? 0 : 1)
+        .onGeometryChange(for: CGRect?.self) { proxy in
+            if trackedCoverID == book.id {
+                return proxy.frame(in: .named(ShelfModeSpace.expanded))
+            }
+            return nil
+        } action: { frame in
+            if let frame { onCoverFrame?(book.id, frame) }
+        }
         .task(id: book.id) { await loadCover(book) }
     }
 

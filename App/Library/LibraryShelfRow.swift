@@ -19,6 +19,7 @@ struct LibraryShelfRow: View {
     let model: LibraryModel
     let namespace: Namespace.ID
     let zoomEnabled: Bool
+    let hideFocusedCover: Bool
     let open: (Book) -> Void
     let accessibilityLabel: (Book) -> String
 
@@ -32,6 +33,7 @@ struct LibraryShelfRow: View {
         model: LibraryModel,
         namespace: Namespace.ID,
         zoomEnabled: Bool,
+        hideFocusedCover: Bool,
         open: @escaping (Book) -> Void,
         accessibilityLabel: @escaping (Book) -> String
     ) {
@@ -45,6 +47,7 @@ struct LibraryShelfRow: View {
         self.model = model
         self.namespace = namespace
         self.zoomEnabled = zoomEnabled
+        self.hideFocusedCover = hideFocusedCover
         self.open = open
         self.accessibilityLabel = accessibilityLabel
         let offset = CGFloat(focusIndex) * Self.stride(for: coverWidth)
@@ -175,6 +178,7 @@ struct LibraryShelfRow: View {
                 coverWidth: width,
                 turn: turn
             )
+            .opacity(isFocused && hideFocusedCover ? 0 : 1)
             .frame(width: isFocused ? coverWidth : Self.slotWidth)
             .frame(minHeight: 44, alignment: .bottom)
             .contentShape(Rectangle())
