@@ -1,4 +1,5 @@
 import AppInfrastructure
+import BrainCore
 import Foundation
 import LibraryCore
 import Observation
@@ -12,6 +13,7 @@ import ReflectionCore
 final class DataSettingsModel {
     private let books: any BookRepository
     private let reflections: any ReflectionRepository
+    private let brain: (any BrainRepository)?
     private let files: BookFileStore
     private let audioStore: AudioFileStore
     private let exporter: PersonalDataExporter
@@ -19,6 +21,7 @@ final class DataSettingsModel {
     private let wipeService: LocalDataWipeService?
     private let clearUserDefaults: () -> Void
     private let onDataDeleted: (@MainActor () async -> Void)?
+    private let onMemoriesCleared: (@MainActor () async -> Void)?
     private let onAllDataWiped: (@MainActor () async -> Void)?
 
     /// Set after a successful export, drives the ShareLink in the data page.
@@ -26,18 +29,21 @@ final class DataSettingsModel {
     private(set) var isDeletingAllBooks = false
     private(set) var isWipingAllData = false
     private(set) var isClearingAudio = false
+    private(set) var isClearingMemories = false
     private(set) var audioStorageSummary = AudioStorageSummary(fileCount: 0, byteSize: 0)
     var errorMessage: String?
 
     init(
         books: any BookRepository,
         reflections: any ReflectionRepository,
+        brain: (any BrainRepository)? = nil,
         files: BookFileStore,
         audioStore: AudioFileStore = .live(),
         exporter: PersonalDataExporter,
         indexCoordinator: BookIndexCoordinator? = nil,
         wipeService: LocalDataWipeService? = nil,
         onDataDeleted: (@MainActor () async -> Void)? = nil,
+        onMemoriesCleared: (@MainActor () async -> Void)? = nil,
         onAllDataWiped: (@MainActor () async -> Void)? = nil,
         clearUserDefaults: @escaping () -> Void = {
             if let bundleID = Bundle.main.bundleIdentifier {
@@ -47,12 +53,14 @@ final class DataSettingsModel {
     ) {
         self.books = books
         self.reflections = reflections
+        self.brain = brain
         self.files = files
         self.audioStore = audioStore
         self.exporter = exporter
         self.indexCoordinator = indexCoordinator
         self.wipeService = wipeService
         self.onDataDeleted = onDataDeleted
+        self.onMemoriesCleared = onMemoriesCleared
         self.onAllDataWiped = onAllDataWiped
         self.clearUserDefaults = clearUserDefaults
     }
@@ -97,6 +105,26 @@ final class DataSettingsModel {
             }
             refreshAudioStorage()
             exportedDataURL = nil
+        } catch {
+            errorMessage = ProviderSettingsModel.message(for: error)
+        }
+    }
+
+    /// Permanently removes every long-term Memory item from the Brain store
+    /// while leaving books, reflections, thoughts, and questions intact.
+    func clearAllMemories() async {
+        guard let brain, !isClearingMemories else { return }
+        isClearingMemories = true
+        defer { isClearingMemories = false }
+        do {
+            let items = try await brain.items()
+            for item in items {
+                if case .memory(let memory) = item {
+                    try await brain.delete(id: memory.id)
+                }
+            }
+            exportedDataURL = nil
+            await onMemoriesCleared?()
         } catch {
             errorMessage = ProviderSettingsModel.message(for: error)
         }

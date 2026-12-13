@@ -91,7 +91,7 @@ struct SettingsView: View {
                     NavigationLink {
                         DataSettingsView(model: model.data)
                     } label: {
-                        statusRow(title: "数据与导出", status: "导出 / 清除本地数据", muted: false, icon: "internaldrive")
+                        statusRow(title: "数据与导出", status: "备份与本地存储", muted: true, icon: "internaldrive")
                     }
                 }
             }
@@ -451,10 +451,7 @@ struct DiagnosticsView: View {
 
 struct DataSettingsView: View {
     @Bindable var model: DataSettingsModel
-    @State private var showsDeleteAllConfirmation = false
     @State private var showsClearAudioConfirmation = false
-    @State private var showsWipeList = false
-    @State private var showsWipeConfirmation = false
 
     var body: some View {
         Form {
@@ -483,15 +480,15 @@ struct DataSettingsView: View {
             }
 
             Section {
-                Button("删除书籍与索引", role: .destructive) {
-                    showsDeleteAllConfirmation = true
+                NavigationLink {
+                    AdvancedDataCleanupView(model: model)
+                } label: {
+                    Text("高级数据清理")
+                        .foregroundStyle(.secondary)
                 }
-                .disabled(model.isDeletingAllBooks)
             } footer: {
-                Text("删除书籍会一并移除数据库记录、音频文件与沙盒文件（含索引），且不可撤销；Provider 配置和 Keychain 不受影响。")
+                Text("包含不可撤销的批量清除与重置操作。")
             }
-
-            wipeSection
         }
         .task { model.refreshAudioStorage() }
         .navigationTitle("数据与隐私")
@@ -508,7 +505,57 @@ struct DataSettingsView: View {
         } message: {
             Text("原始录音会被永久删除，Reflection 文字与 Agent 会话不受影响。")
         }
-        .alert("删除全部书籍与索引？", isPresented: $showsDeleteAllConfirmation) {
+    }
+
+    private static func byteText(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+/// Deeply tucked irreversible cleanup sub-page (`设置 → 数据与导出 → 高级数据清理`).
+/// Keeps dangerous bulk resets out of primary reading / thinking surfaces and
+/// behind explicit two-stage confirmation.
+private struct AdvancedDataCleanupView: View {
+    @Bindable var model: DataSettingsModel
+    @State private var showsClearMemoriesStage = false
+    @State private var showsClearMemoriesAlert = false
+    @State private var showsDeleteAllBooksAlert = false
+    @State private var showsWipeList = false
+    @State private var showsWipeConfirmation = false
+
+    var body: some View {
+        Form {
+            clearMemoriesSection
+
+            Section {
+                Button("删除书籍与索引", role: .destructive) {
+                    showsDeleteAllBooksAlert = true
+                }
+                .disabled(model.isDeletingAllBooks)
+            } footer: {
+                Text("删除书籍会一并移除数据库记录、音频文件与沙盒文件（含索引），且不可撤销；Provider 配置和 Keychain 不受影响。")
+            }
+
+            wipeSection
+        }
+        .navigationTitle("高级数据清理")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("操作失败", isPresented: Binding(
+            get: { model.errorMessage != nil },
+            set: { if !$0 { model.errorMessage = nil } }
+        )) { Button("好") {} } message: { Text(model.errorMessage ?? "") }
+        .alert("清除全部记忆？", isPresented: $showsClearMemoriesAlert) {
+            Button("取消", role: .cancel) {}
+            Button("确认清除", role: .destructive) {
+                Task {
+                    await model.clearAllMemories()
+                    showsClearMemoriesStage = false
+                }
+            }
+        } message: {
+            Text("AI 记住的每一条长期记忆都会被永久删除且无法撤销。你的书籍、阅读记录、想法与问题不受影响。")
+        }
+        .alert("删除全部书籍与索引？", isPresented: $showsDeleteAllBooksAlert) {
             Button("取消", role: .cancel) {}
             Button("全部删除", role: .destructive) {
                 Task { await model.deleteAllBooks() }
@@ -523,6 +570,30 @@ struct DataSettingsView: View {
             }
         } message: {
             Text("以上列出的全部内容将被永久删除，应用会回到首次启动状态。此操作不可撤销。")
+        }
+    }
+
+    @ViewBuilder private var clearMemoriesSection: some View {
+        Section {
+            if !showsClearMemoriesStage {
+                Button("清除全部记忆", role: .destructive) {
+                    showsClearMemoriesStage = true
+                }
+                .disabled(model.isClearingMemories)
+            } else {
+                Text("此操作会永久删除所有已形成和待确认的长期记忆，不会删除书籍、阅读记录、想法与问题。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 2)
+                Button("确认清除全部记忆", role: .destructive) {
+                    showsClearMemoriesAlert = true
+                }
+                .disabled(model.isClearingMemories)
+            }
+        } header: {
+            Text("记忆")
+        } footer: {
+            Text("清除后无法恢复；后续阅读仍可重新沉淀记忆。")
         }
     }
 
@@ -555,10 +626,6 @@ struct DataSettingsView: View {
         } footer: {
             Text("清除后应用回到首次启动状态：需要重新配置 Provider 并重新导入书籍。此操作不可撤销。")
         }
-    }
-
-    private static func byteText(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     private static let wipeScope = [

@@ -177,6 +177,7 @@ final class AppModel {
             let dataSettings = DataSettingsModel(
                 books: books,
                 reflections: reflections,
+                brain: brain,
                 files: files,
                 audioStore: audioStore,
                 exporter: PersonalDataExporter(
@@ -196,6 +197,9 @@ final class AppModel {
                 onDataDeleted: { [weak self] in
                     await self?.library?.reload()
                     await self?.thoughts?.reload()
+                },
+                onMemoriesCleared: { [weak self] in
+                    await self?.myMind?.reload()
                 },
                 onAllDataWiped: { [weak self] in
                     await self?.rebuildAfterWipe()

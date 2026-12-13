@@ -22,7 +22,6 @@ struct MyMindView: View {
     @State private var editingMemory: BrainMemory?
     @State private var forgettingMemory: BrainMemory?
     @State private var editText = ""
-    @State private var showsClearAll = false
     @State private var showsSettings = false
     @State private var showsAchievements = false
     @State private var showsRetiredMemories = false
@@ -107,12 +106,6 @@ struct MyMindView: View {
                     try await model.continueThinking(item: item, text: text)
                 }
             }
-        }
-        .confirmationDialog("清除全部记忆？", isPresented: $showsClearAll, titleVisibility: .visible) {
-            Button("清除全部记忆", role: .destructive) { Task { await model.deleteAllMemories() } }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("这会删除 AI 记住的每一条内容，且无法撤销。")
         }
         .confirmationDialog("忘记这条记忆？", isPresented: forgettingBinding, titleVisibility: .visible) {
             Button("忘记", role: .destructive) {
@@ -414,16 +407,6 @@ struct MyMindView: View {
                             }
                         }
                     }
-                    .padding(.top, 4)
-                }
-
-                if !model.memories.isEmpty {
-                    Button("清除全部记忆", role: .destructive) {
-                        showsClearAll = true
-                    }
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(ElsepageColor.danger)
-                    .frame(maxWidth: .infinity, minHeight: ElsepageSpacing.touchTarget)
                     .padding(.top, 4)
                 }
             }
