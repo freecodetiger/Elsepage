@@ -319,9 +319,10 @@ struct ElsepageBookCover: View {
                 .allowsHitTesting(false)
             }
             // The generated cover label is decorative repetition of the title
-            // below it. At accessibility sizes it cannot fit the fixed 2:3 box
-            // and breaks mid-word, so leave the gradient artwork alone.
-            if image == nil, !dynamicTypeSize.isAccessibilitySize { label }
+            // below it. At accessibility sizes or miniature thumbnail widths it
+            // cannot fit the fixed 2:3 box and breaks mid-word, so let the
+            // geometric print-edition artwork stand cleanly on its own.
+            if image == nil, width >= 64, !dynamicTypeSize.isAccessibilitySize { label }
         }
         .frame(width: size.width, height: size.height)
         .clipShape(
@@ -470,5 +471,56 @@ private struct HeaderGlass: ViewModifier {
 private extension View {
     func elsepageHeaderGlass() -> some View {
         modifier(HeaderGlass())
+    }
+}
+
+/// Applies native iOS 26 interactive Liquid Glass (with material & Reduce
+/// Transparency fallbacks) to floating root-level chrome controls across
+/// 书架, 想法, and 我的.
+private struct ElsepageFloatingGlass<S: Shape>: ViewModifier {
+    let shape: S
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content
+                .background(ElsepageColor.surface, in: shape)
+                .overlay(shape.stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline))
+        } else if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: shape)
+        } else {
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.stroke(ElsepageColor.border.opacity(0.6), lineWidth: ElsepageBorder.hairline))
+                .shadow(color: Color.black.opacity(0.08), radius: 10, y: 3)
+        }
+    }
+}
+
+extension View {
+    func elsepageFloatingGlass<S: Shape>(_ shape: S) -> some View {
+        modifier(ElsepageFloatingGlass(shape: shape))
+    }
+}
+
+/// Shared 44×44 circular floating Liquid Glass icon button used in top corners
+/// of root screens and full-bleed detail views.
+struct ElsepageFloatingGlassButton: View {
+    let systemName: String
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(ElsepageColor.textPrimary)
+                .frame(width: ElsepageSpacing.touchTarget, height: ElsepageSpacing.touchTarget)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .elsepageFloatingGlass(Circle())
+        .accessibilityLabel(accessibilityLabel)
     }
 }

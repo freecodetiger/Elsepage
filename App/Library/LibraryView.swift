@@ -499,7 +499,7 @@ struct LibraryView: View {
                     autoFocus: true,
                     showsBackground: false
                 )
-                .shelfFloatingGlass(Capsule())
+                .elsepageFloatingGlass(Capsule())
 
                 Button {
                     withAnimation(.snappy(duration: 0.2)) {
@@ -514,31 +514,20 @@ struct LibraryView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .shelfFloatingGlass(Circle())
+                .elsepageFloatingGlass(Circle())
                 .accessibilityLabel("结束搜索")
             } else {
-                floatingGlassIcon("magnifyingglass", label: "搜索") {
+                ElsepageFloatingGlassButton(systemName: "magnifyingglass", accessibilityLabel: "搜索") {
                     withAnimation(.snappy(duration: 0.2)) { showsSearch = true }
                 }
                 Spacer(minLength: 0)
-                floatingGlassIcon("gearshape", label: "设置") { showsSettings = true }
+                ElsepageFloatingGlassButton(systemName: "gearshape", accessibilityLabel: "设置") {
+                    showsSettings = true
+                }
             }
         }
         .padding(.horizontal, ElsepageSpacing.page)
         .padding(.top, 6)
-    }
-
-    private func floatingGlassIcon(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(ElsepageColor.textPrimary)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .shelfFloatingGlass(Circle())
-        .accessibilityLabel(label)
     }
 
     private func progressLine(_ progress: Double) -> some View {
@@ -632,35 +621,6 @@ struct ZoomSource<ID: Hashable>: ViewModifier {
         } else {
             content
         }
-    }
-}
-
-/// Applies native iOS 26 Liquid Glass (with material & Reduce Transparency
-/// fallbacks) to the shelf's floating search and settings buttons.
-private struct ShelfFloatingGlass<S: Shape>: ViewModifier {
-    let shape: S
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if reduceTransparency {
-            content
-                .background(ElsepageColor.surface, in: shape)
-                .overlay(shape.stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline))
-        } else if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: shape)
-        } else {
-            content
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.stroke(ElsepageColor.border.opacity(0.6), lineWidth: ElsepageBorder.hairline))
-                .shadow(color: Color.black.opacity(0.08), radius: 10, y: 3)
-        }
-    }
-}
-
-private extension View {
-    func shelfFloatingGlass<S: Shape>(_ shape: S) -> some View {
-        modifier(ShelfFloatingGlass(shape: shape))
     }
 }
 

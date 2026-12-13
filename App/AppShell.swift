@@ -11,7 +11,19 @@ struct AppShell: View {
     @Bindable var settings: SettingsRootModel
     @Bindable var achievements: AchievementModel
     @Bindable var appModel: AppModel
-    @State private var selection: AppTab = .library
+    @State private var selection: AppTab = {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let index = args.firstIndex(of: "-debug-tab"), args.indices.contains(index + 1) {
+            switch args[index + 1] {
+            case "thoughts", "mind": return .mind
+            case "mymind": return .myMind
+            default: break
+            }
+        }
+        #endif
+        return .library
+    }()
     @State private var readerDestination: ReaderDestination?
     @State private var importRequested = false
     @State private var keyboardVisible = false
@@ -33,7 +45,12 @@ struct AppShell: View {
             .tabItem { Label(AppTab.library.title, systemImage: AppTab.library.symbol) }
             .tag(AppTab.library)
 
-            ThoughtsView(model: thoughts, settings: settings) { book, locator in
+            ThoughtsView(
+                model: thoughts,
+                settings: settings,
+                bookCover: { library.cover(for: $0) },
+                loadBookCover: { await library.loadCover(for: $0) }
+            ) { book, locator in
                 readerDestination = .init(book: book, locator: locator)
             }
             .toolbar(.hidden, for: .tabBar)

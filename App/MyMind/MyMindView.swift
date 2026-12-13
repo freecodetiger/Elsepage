@@ -11,8 +11,7 @@ import SwiftUI
 /// 「我的大脑」(docs/brain.md §14): Thoughts / Questions / Memories 三分区。
 /// Thoughts and Questions live in the Brain store and are editable (never
 /// manually created — they form through reading, phase 17); Memories keep the
-/// legacy store and its full action set. The homepage is not a database
-/// manager: sections stay quiet and empty until content actually forms.
+/// full verification & audit action set. Sections stay calm until content forms.
 struct MyMindView: View {
     @Bindable var model: MyMindModel
     @Bindable var settings: SettingsRootModel
@@ -26,17 +25,35 @@ struct MyMindView: View {
     @State private var showsClearAll = false
     @State private var showsSettings = false
     @State private var showsAchievements = false
+    @State private var showsRetiredMemories = false
     @State private var evidenceByMemory: [BrainItemID: MemoryEvidence] = [:]
     @State private var selectedThought: Thought?
     @State private var selectedQuestion: Question?
     @State private var discussingItem: BrainItem?
     @State private var editingThought: Thought?
     @State private var editingQuestion: Question?
-    @State private var selectedFacet: MindFacet = .thoughts
+    @State private var selectedFacet: MindFacet = {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let index = args.firstIndex(of: "-debug-mind-facet"), args.indices.contains(index + 1) {
+            switch args[index + 1] {
+            case "questions": return .questions
+            case "memories": return .memories
+            default: break
+            }
+        }
+        #endif
+        return .thoughts
+    }()
+    @Namespace private var facetNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isEmpty: Bool {
         model.memories.isEmpty && !model.hasBrainItems
+    }
+
+    private var totalActiveCount: Int {
+        model.thoughts.count + model.questions.count + model.activeMemories.count
     }
 
     init(
@@ -53,31 +70,14 @@ struct MyMindView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                ElsepageRootHeader(title: "我的") {
-                    Button { showsAchievements = true } label: {
-                        Image(systemName: "rosette")
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(Color.elsepageTextPrimary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("成就")
-                    Button { showsSettings = true } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(Color.elsepageTextPrimary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("设置")
-                }
+            ZStack {
+                ElsepageColor.canvas.ignoresSafeArea()
                 stateView
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(Color.elsepageBackground.ignoresSafeArea())
+            .overlay(alignment: .top) {
+                floatingControls
+            }
+            .background(ElsepageColor.canvas.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             // 看法沉淀 (PRD §10.3): the first memories forming (and the empty state
             // handing over to them) land as a quiet cross-fade.
@@ -126,22 +126,46 @@ struct MyMindView: View {
         }
     }
 
+    // MARK: - Floating Liquid Glass controls
+
+    private var floatingControls: some View {
+        HStack(spacing: ElsepageSpacing.sm) {
+            ElsepageFloatingGlassButton(systemName: "rosette", accessibilityLabel: "成就") {
+                showsAchievements = true
+            }
+            .overlay(alignment: .topTrailing) {
+                if !achievements.unlocked.isEmpty {
+                    Circle()
+                        .fill(ElsepageColor.accent)
+                        .frame(width: 6, height: 6)
+                        .offset(x: -9, y: 9)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            Spacer(minLength: 0)
+            ElsepageFloatingGlassButton(systemName: "gearshape", accessibilityLabel: "设置") {
+                showsSettings = true
+            }
+        }
+        .padding(.horizontal, ElsepageSpacing.page)
+        .padding(.top, 6)
+    }
+
     /// The body expression is deliberately split into small sub-expressions —
     /// the single-expression form outgrew the type-checker budget.
     private var stateView: some View {
         Group {
             if model.isLoading && isEmpty {
                 ProgressView("正在整理对你的理解…")
+                    .tint(ElsepageColor.accent)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                // The three facets are the page's structure, not a reward for
-                // having data. Show the picker even when all three are empty;
-                // each facet owns its one-line empty message.
                 content
                     .transition(.moment(reduceMotion))
             }
         }
     }
-
 
     private var thoughtEditor: some View {
         Group {
@@ -190,17 +214,20 @@ struct MyMindView: View {
         Task { await model.edit(memory, newClaim: claim) }
     }
 
+    // MARK: - Editorial Masthead & Facets
+
     private var content: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                Section {
-                    facetContent
-                        .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
-                        .padding(.bottom, 24)
-                } header: {
-                    facetPicker
-                }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                masthead
+                    .padding(.bottom, 10)
+                facetStrip
+                    .padding(.bottom, 20)
+                facetContent
             }
+            .padding(.horizontal, ElsepageSpacing.page)
+            .padding(.top, 66)
+            .padding(.bottom, 32)
         }
         .navigationDestination(item: $selectedThought) { brainThoughtDestination($0) }
         .navigationDestination(item: $selectedQuestion) { brainQuestionDestination($0) }
@@ -209,20 +236,77 @@ struct MyMindView: View {
         .refreshable { await model.reload() }
     }
 
-    /// The three facets are peers. A vertical feed made the top one primary by
-    /// accident and pushed the rest away as it grew; a segmented control keeps
-    /// the top fixed and gives each list its own scroll.
-    private var facetPicker: some View {
-        Picker("内容", selection: $selectedFacet) {
-            Text("想法 \(model.thoughts.count)").tag(MindFacet.thoughts)
-            Text("问题 \(model.questions.count)").tag(MindFacet.questions)
-            Text("记忆 \(model.activeMemories.count)").tag(MindFacet.memories)
+    private var masthead: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("我的")
+                .font(.system(size: 28, weight: .medium, design: .serif))
+                .tracking(0.8)
+                .foregroundStyle(ElsepageColor.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            if totalActiveCount > 0 {
+                Text(String(format: "%02d", totalActiveCount))
+                    .font(.footnote.weight(.medium).monospacedDigit())
+                    .foregroundStyle(ElsepageColor.textTertiary)
+                    .accessibilityLabel("共 \(totalActiveCount) 条沉淀")
+            }
         }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
-        .padding(.top, 8)
-        .padding(.bottom, 16)
-        .background(Color.elsepageBackground)
+    }
+
+    /// Swiss hairline facet switcher replacing the system segmented box.
+    private var facetStrip: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                facetTab(.thoughts, title: "想法", count: model.thoughts.count)
+                facetTab(.questions, title: "问题", count: model.questions.count)
+                facetTab(.memories, title: "记忆", count: model.activeMemories.count)
+            }
+            Rectangle()
+                .fill(ElsepageColor.border)
+                .frame(height: ElsepageBorder.hairline)
+        }
+    }
+
+    private func facetTab(_ facet: MindFacet, title: String, count: Int) -> some View {
+        let isSelected = selectedFacet == facet
+        return Button {
+            if reduceMotion {
+                selectedFacet = facet
+            } else {
+                withAnimation(.snappy(duration: 0.24)) {
+                    selectedFacet = facet
+                }
+            }
+        } label: {
+            VStack(spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(title)
+                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? ElsepageColor.textPrimary : ElsepageColor.textSecondary)
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(isSelected ? ElsepageColor.accent : ElsepageColor.textTertiary)
+                    }
+                }
+                .frame(minHeight: ElsepageSpacing.touchTarget - 2)
+                .padding(.horizontal, 2)
+
+                ZStack {
+                    Color.clear.frame(height: 2)
+                    if isSelected {
+                        Capsule()
+                            .fill(ElsepageColor.accent)
+                            .frame(height: 2)
+                            .matchedGeometryEffect(id: "mindFacetBar", in: facetNamespace)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title) \(count) 条")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder private var facetContent: some View {
@@ -236,141 +320,193 @@ struct MyMindView: View {
         }
     }
 
+    // MARK: - Facet 1: Thoughts (Evolving Views)
+
     @ViewBuilder private var thoughtsFacet: some View {
         if model.thoughts.isEmpty {
-            EmptyView()
+            facetEmptyState(
+                symbol: "sparkle",
+                title: "还没有成形的看法",
+                hint: "读后的反复思索，会在这里慢慢清晰"
+            )
         } else {
-            grouped {
-                ForEach(Array(model.thoughts.enumerated()), id: \.element.id) { index, thought in
-                    MindRow(
-                        title: thought.title,
-                        preview: thought.statement,
-                        meta: "\(brainStageLabel(thought.stage)) · \(ElsepageDateFormat.shortDate(thought.updatedAt))"
-                    ) {
+            VStack(spacing: 12) {
+                ForEach(model.thoughts, id: \.id) { thought in
+                    MindThoughtCard(thought: thought) {
                         Haptics.cardExpanded()
                         selectedThought = thought
                     }
-                    if index < model.thoughts.count - 1 {
-                        Divider().padding(.leading, 16)
-                    }
                 }
             }
         }
     }
+
+    // MARK: - Facet 2: Questions (Open Inquiries)
 
     @ViewBuilder private var questionsFacet: some View {
         if model.questions.isEmpty {
-            EmptyView()
+            facetEmptyState(
+                symbol: "questionmark.circle",
+                title: "还没有留存的问题",
+                hint: "阅读中悬而未决的疑问，会停在这里"
+            )
         } else {
-            grouped {
-                ForEach(Array(model.questions.enumerated()), id: \.element.id) { index, question in
-                    MindRow(
-                        title: question.question,
-                        preview: nil,
-                        meta: "\(brainStateLabel(question.state)) · \(ElsepageDateFormat.shortDate(question.updatedAt))"
-                    ) {
+            VStack(spacing: 12) {
+                ForEach(model.questions, id: \.id) { question in
+                    MindQuestionCard(question: question) {
                         Haptics.cardExpanded()
                         selectedQuestion = question
-                    }
-                    if index < model.questions.count - 1 {
-                        Divider().padding(.leading, 16)
                     }
                 }
             }
         }
     }
 
+    // MARK: - Facet 3: Memories (Long-Term Confirmed Profile)
+
     @ViewBuilder private var memoriesFacet: some View {
         if model.activeMemories.isEmpty && model.retiredMemories.isEmpty {
-            EmptyView()
+            facetEmptyState(
+                symbol: "bookmark",
+                title: "还没有长期记忆",
+                hint: "经你确认的观点与偏好，会在这里沉淀"
+            )
         } else {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 20) {
                 if !model.activeMemories.isEmpty {
-                    grouped {
-                        ForEach(Array(model.activeMemories.enumerated()), id: \.element.id) { index, memory in
+                    VStack(spacing: 12) {
+                        ForEach(model.activeMemories, id: \.id) { memory in
                             row(for: memory)
-                            if index < model.activeMemories.count - 1 {
-                                Divider().padding(.leading, 16)
-                            }
                         }
                     }
                 }
+
                 if !model.retiredMemories.isEmpty {
-                    DisclosureGroup("已失效 \(model.retiredMemories.count) 条") {
-                        grouped {
-                            ForEach(Array(model.retiredMemories.enumerated()), id: \.element.id) { index, memory in
-                                row(for: memory)
-                                if index < model.retiredMemories.count - 1 {
-                                    Divider().padding(.leading, 16)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Button {
+                            withAnimation(ElsepageMotion.interactive(reduceMotion: reduceMotion)) {
+                                showsRetiredMemories.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("已失效")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(ElsepageColor.textSecondary)
+                                Text(String(format: "%02d", model.retiredMemories.count))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(ElsepageColor.textTertiary)
+                                Spacer(minLength: 8)
+                                Image(systemName: showsRetiredMemories ? "chevron.up" : "chevron.down")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(ElsepageColor.textTertiary)
+                            }
+                            .frame(minHeight: ElsepageSpacing.touchTarget)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("已失效记忆 \(model.retiredMemories.count) 条")
+
+                        if showsRetiredMemories {
+                            VStack(spacing: 10) {
+                                ForEach(model.retiredMemories, id: \.id) { memory in
+                                    row(for: memory)
                                 }
                             }
                         }
-                        .padding(.top, 8)
                     }
-                    .font(.subheadline.weight(.semibold))
+                    .padding(.top, 4)
                 }
+
                 if !model.memories.isEmpty {
                     Button("清除全部记忆", role: .destructive) {
                         showsClearAll = true
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.elsepageDanger)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(ElsepageColor.danger)
+                    .frame(maxWidth: .infinity, minHeight: ElsepageSpacing.touchTarget)
                     .padding(.top, 4)
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func grouped<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 0) {
-            content()
+    private func facetEmptyState(symbol: String, title: String, hint: String) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 26, weight: .ultraLight))
+                .foregroundStyle(ElsepageColor.textTertiary)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.system(.callout, design: .serif, weight: .medium))
+                .tracking(0.5)
+                .foregroundStyle(ElsepageColor.textSecondary)
+            Text(hint)
+                .font(.footnote)
+                .foregroundStyle(ElsepageColor.textTertiary)
+                .multilineTextAlignment(.center)
         }
-        .background(
-            Color.elsepageSurface,
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
+        .frame(maxWidth: .infinity)
+        .padding(.top, 88)
+        .padding(.horizontal, 24)
     }
 
+    // MARK: - Achievements Gallery
+
     private var achievementsDestination: some View {
-        Group {
-            if achievements.unlocked.isEmpty {
-                ContentUnavailableView(
-                    "还没有解锁成就",
-                    systemImage: "rosette",
-                    description: Text("读完并留下想法后，会开始解锁一些有意义的徽章。")
+        let unlockedDefinitions = Achievement.all.filter { definition in
+            achievements.unlocked.contains { $0.id == definition.id }
+        }
+        let columns = [
+            GridItem(.flexible(), spacing: 12),
+            GridItem(.flexible(), spacing: 12)
+        ]
+
+        return ScrollView {
+            if unlockedDefinitions.isEmpty {
+                facetEmptyState(
+                    symbol: "rosette",
+                    title: "还没有解锁成就",
+                    hint: "读完并留下想法后，徽章会在这里亮起"
                 )
+                .padding(.top, 40)
             } else {
-                List {
-                    ForEach(Achievement.all.filter { definition in
-                        achievements.unlocked.contains { $0.id == definition.id }
-                    }) { definition in
-                        HStack(spacing: 12) {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(unlockedDefinitions) { definition in
+                        let unlockedAt = achievements.unlocked.first(where: { $0.id == definition.id })?.unlockedAt
+                        VStack(spacing: 12) {
                             Image(systemName: definition.systemImage)
-                                .font(.title3)
-                                .foregroundStyle(Color.elsepageInteractive)
-                                .frame(width: 38, height: 38)
-                                .background(Color.elsepageInteractive.opacity(0.08), in: Circle())
+                                .font(.system(size: 22, weight: .regular))
+                                .foregroundStyle(ElsepageColor.accent)
+                                .frame(width: 48, height: 48)
+                                .background(ElsepageColor.accentSoft, in: Circle())
                             Text(definition.title)
-                                .font(.subheadline.weight(.semibold))
-                            Spacer(minLength: 8)
-                            if let record = achievements.unlocked.first(where: { $0.id == definition.id }) {
-                                Text(ElsepageDateFormat.shortDate(record.unlockedAt))
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.elsepageTextTertiary)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(ElsepageColor.textPrimary)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                            if let unlockedAt {
+                                Text(ElsepageDateFormat.shortDate(unlockedAt))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(ElsepageColor.textTertiary)
                             }
                         }
+                        .padding(.vertical, 20)
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity)
+                        .elsepageCardSurface(radius: 14)
                         .accessibilityElement(children: .combine)
                     }
                 }
-                .listStyle(.insetGrouped)
+                .padding(ElsepageSpacing.page)
             }
         }
+        .background(ElsepageColor.canvas.ignoresSafeArea())
         .navigationTitle("成就")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
     }
+
+    // MARK: - Detail Destinations
 
     private func brainThoughtDestination(_ thought: Thought) -> some View {
         BrainThoughtDetailView(
@@ -492,7 +628,6 @@ struct MyMindView: View {
     private var discussingBinding: Binding<Bool> {
         Binding(get: { discussingItem != nil }, set: { if !$0 { discussingItem = nil } })
     }
-
 }
 
 private enum MindFacet: Hashable {
@@ -501,47 +636,117 @@ private enum MindFacet: Hashable {
     case memories
 }
 
-private struct MindRow: View {
-    let title: String
-    let preview: String?
-    let meta: String
+// MARK: - Swiss Editorial Cards
+
+private struct MindThoughtCard: View {
+    let thought: Thought
     let action: () -> Void
+
+    private var stageDotColor: Color {
+        switch thought.stage {
+        case .stable, .evolving: ElsepageColor.accent
+        case .reconsidering: ElsepageColor.textSecondary
+        case .emerging, .archived: ElsepageColor.textTertiary
+        }
+    }
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(.headline)
-                        .foregroundStyle(Color.elsepageTextPrimary)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 6) {
+                    Circle()
+                        .fill(stageDotColor)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(brainStageLabel(thought.stage))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(ElsepageColor.textSecondary)
+                    Spacer(minLength: 8)
+                    Text(ElsepageDateFormat.shortDate(thought.updatedAt))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(ElsepageColor.textTertiary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(ElsepageColor.textTertiary.opacity(0.65))
+                        .accessibilityHidden(true)
+                }
+
+                Text(thought.title)
+                    .font(.system(.callout, design: .serif, weight: .medium))
+                    .tracking(0.2)
+                    .lineSpacing(4)
+                    .foregroundStyle(ElsepageColor.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                if !thought.statement.isEmpty {
+                    Text(thought.statement)
+                        .font(.subheadline)
+                        .lineSpacing(4)
+                        .foregroundStyle(ElsepageColor.textSecondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    if let preview {
-                        Text(preview)
-                            .font(.subheadline)
-                            .foregroundStyle(Color.elsepageTextSecondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
-                    Text(meta)
-                        .font(.footnote)
-                        .foregroundStyle(Color.elsepageTextTertiary)
-                        .padding(.top, 2)
                 }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.elsepageTextTertiary)
-                    .padding(.top, 2)
-                    .accessibilityHidden(true)
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .elsepageCardSurface(radius: 14)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("打开详情")
+        .accessibilityHint("打开想法详情")
+    }
+}
+
+private struct MindQuestionCard: View {
+    let question: Question
+    let action: () -> Void
+
+    private var isOpenInquiry: Bool {
+        question.state == .open || question.state == .exploring
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(question.question)
+                    .font(.system(.callout, design: .serif, weight: .medium))
+                    .tracking(0.2)
+                    .lineSpacing(5)
+                    .foregroundStyle(ElsepageColor.textPrimary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+
+                HStack(alignment: .center, spacing: 6) {
+                    Text(brainStateLabel(question.state))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(isOpenInquiry ? ElsepageColor.accent : ElsepageColor.textTertiary)
+                    Spacer(minLength: 8)
+                    Text(ElsepageDateFormat.shortDate(question.updatedAt))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(ElsepageColor.textTertiary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(ElsepageColor.textTertiary.opacity(0.65))
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.leading, 12)
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(isOpenInquiry ? ElsepageColor.accent : ElsepageColor.border)
+                    .frame(width: 2.5)
+                    .padding(.vertical, 2)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .elsepageCardSurface(radius: 14)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("打开问题详情")
     }
 }
 
@@ -564,97 +769,179 @@ private struct MemoryRow: View {
 
     private var isRetired: Bool { memory.state == .superseded || memory.state == .forgotten }
     private var isUserExplicit: Bool { memory.origin == .userExplicit }
+    private var originShortLabel: String {
+        switch memory.origin {
+        case .userExplicit: "自述"
+        case .derivedFromThought: "想法沉淀"
+        case .agentInferred: "推断"
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             Button(action: onToggleEvidence) {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(memory.content)
-                            .font(.subheadline)
-                            .strikethrough(isRetired, color: Color.elsepageTextSecondary)
-                            .foregroundStyle(isRetired ? Color.elsepageTextSecondary : Color.elsepageTextPrimary)
-                            .lineLimit(isExpanded ? nil : 4)
-                            .multilineTextAlignment(.leading)
-                        Text(metaLine)
-                            .font(.footnote)
-                            .foregroundStyle(Color.elsepageTextTertiary)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(memory.content)
+                        .font(.subheadline)
+                        .lineSpacing(5)
+                        .strikethrough(isRetired, color: ElsepageColor.textTertiary)
+                        .foregroundStyle(isRetired ? ElsepageColor.textSecondary : ElsepageColor.textPrimary)
+                        .lineLimit(isExpanded ? nil : 4)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    HStack(alignment: .center, spacing: 8) {
+                        if memory.state == .needsReview {
+                            Text("待确认")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(ElsepageColor.accent)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(ElsepageColor.accentSoft, in: Capsule())
+                        }
+                        Text(originShortLabel)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(ElsepageColor.textSecondary)
+
+                        confidenceDots
+
+                        Spacer(minLength: 6)
+
+                        Text(ElsepageDateFormat.shortDate(memory.updatedAt))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(ElsepageColor.textTertiary)
+
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(ElsepageColor.textTertiary)
+                            .accessibilityHidden(true)
                     }
-                    Spacer(minLength: 4)
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Color.elsepageTextTertiary)
-                        .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             // A11Y-02: 来源性质、内容、时间与置信度读作一条;操作按需展开。
             .accessibilityElement(children: .combine)
+            .accessibilityLabel(accessibleSummary)
             .accessibilityHint(isExpanded ? "轻点收起来源和操作" : "轻点查看来源和操作")
 
             if isExpanded {
-                Divider()
+                Rectangle()
+                    .fill(ElsepageColor.border)
+                    .frame(height: ElsepageBorder.hairline)
+
                 actions
+
                 evidenceBlock
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .elsepageCardSurface(radius: 14)
     }
 
-    /// 来源性质(brain.md §17):用户明确表达 vs AI 推断——信任的第一信号。
-    private var metaLine: String {
-        var parts: [String] = []
+    private var confidenceDots: some View {
+        let filled = memory.confidence.dotCount
+        return HStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { index in
+                Circle()
+                    .fill(index < filled ? ElsepageColor.accent.opacity(0.85) : ElsepageColor.border)
+                    .frame(width: 4.5, height: 4.5)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var accessibleSummary: String {
+        var parts: [String] = [memory.content]
         if memory.state == .needsReview { parts.append("待确认") }
         parts.append(isUserExplicit ? "用户明确表达" : "AI 推断")
         parts.append("置信度\(memory.confidence.displayName)")
-        parts.append(ElsepageDateFormat.dateTime(memory.updatedAt))
-        return parts.joined(separator: " · ")
+        parts.append(ElsepageDateFormat.shortDate(memory.updatedAt))
+        return parts.joined(separator: "，")
     }
 
     private var actions: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: ElsepageTheme.Spacing.small) {
-                Button("准确", action: onAccurate)
-                    .disabled(isRetired)
-                Button("不准确", action: onInaccurate)
-                    .disabled(isRetired)
-                Button("修改", action: onEdit)
-                    .disabled(isRetired)
-                Button("忘记", action: onDelete)
-                Button(isExpanded ? "收起依据" : "查看依据", action: onToggleEvidence)
+            HStack(spacing: 8) {
+                actionPill("准确", emphasized: true, disabled: isRetired, action: onAccurate)
+                actionPill("不准确", disabled: isRetired, action: onInaccurate)
+                actionPill("修改", disabled: isRetired, action: onEdit)
+                Button(action: onDelete) {
+                    Text("忘记")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(ElsepageColor.danger)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: ElsepageSpacing.touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .font(.footnote)
-            .buttonStyle(.bordered)
-            .tint(Color.elsepageInteractive)
-            // A11Y-03: keep each compact action at the 44pt minimum target.
-            .frame(minHeight: 44)
         }
     }
 
+    private func actionPill(
+        _ title: String,
+        emphasized: Bool = false,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(emphasized ? ElsepageColor.accent : ElsepageColor.textPrimary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(
+                    emphasized ? ElsepageColor.accentSoft : ElsepageColor.surfaceSecondary,
+                    in: Capsule()
+                )
+                .frame(minHeight: ElsepageSpacing.touchTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? ElsepageState.disabledOpacity : 1)
+    }
+
     @ViewBuilder private var evidenceBlock: some View {
-        Divider()
         if let evidence {
-            VStack(alignment: .leading, spacing: 6) {
-                Label("记忆来源", systemImage: "quote.bubble")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.elsepageInteractive)
+            VStack(alignment: .leading, spacing: 8) {
                 Text(evidence.reflectionText)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.elsepageTextSecondary)
+                    .font(.system(.subheadline, design: .serif))
+                    .lineSpacing(4)
+                    .foregroundStyle(ElsepageColor.textSecondary)
                     .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
                 if let locator = evidence.locator, let book = evidence.book {
-                    Button("回到《\(book.title)》") { openSource(book, locator) }
-                        .font(.footnote.weight(.medium))
-                        .tint(Color.elsepageInteractive)
+                    Button {
+                        openSource(book, locator)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("回到《\(book.title)》")
+                                .font(.footnote.weight(.medium))
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(ElsepageColor.accent)
+                        .frame(minHeight: ElsepageSpacing.touchTarget)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
+            .padding(.leading, 12)
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(ElsepageColor.accent.opacity(0.75))
+                    .frame(width: 2.5)
+                    .padding(.vertical, 2)
+            }
         } else {
-            Text("没有可展示的来源依据")
+            Text("暂无可回溯的来源依据")
                 .font(.footnote)
-                .foregroundStyle(Color.elsepageTextTertiary)
+                .foregroundStyle(ElsepageColor.textTertiary)
         }
     }
 }
@@ -665,6 +952,14 @@ private extension MemoryConfidence {
         case .high: "高"
         case .medium: "中"
         case .low: "低"
+        }
+    }
+
+    var dotCount: Int {
+        switch self {
+        case .high: 3
+        case .medium: 2
+        case .low: 1
         }
     }
 }
@@ -689,6 +984,8 @@ private func brainStateLabel(_ state: QuestionState) -> String {
     }
 }
 
+// MARK: - Detail Views
+
 /// Thought detail (brain.md §15): current statement, stage, evidence section,
 /// edit, delete, and — for a `.stable` thought — 存档为记忆 (§18: archive a
 /// confirmed thought as an active Memory via `derivedMemory`).
@@ -710,27 +1007,40 @@ private struct BrainThoughtDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.large) {
-                VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.small) {
-                    Text("当前的我")
-                        .font(.headline.weight(.semibold))
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 8) {
+                        Text(brainStageLabel(thought.stage))
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(ElsepageColor.accentSoft, in: Capsule())
+                            .foregroundStyle(ElsepageColor.accent)
+                        Text(ElsepageDateFormat.yearMonthDay(thought.updatedAt))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(ElsepageColor.textTertiary)
+                    }
+
                     Text(thought.statement)
-                        .font(.body)
+                        .font(.system(.body, design: .serif))
+                        .lineSpacing(6)
+                        .foregroundStyle(ElsepageColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
+                        .padding(.leading, 14)
+                        .overlay(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                .fill(ElsepageColor.accent)
+                                .frame(width: 2.5)
+                                .padding(.vertical, 3)
+                        }
                 }
-                HStack(spacing: ElsepageTheme.Spacing.small) {
-                    Text(brainStageLabel(thought.stage))
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.elsepageInteractive.opacity(0.12), in: Capsule())
-                        .foregroundStyle(Color.elsepageInteractive)
-                    Text("更新于 \(ElsepageDateFormat.yearMonthDay(thought.updatedAt))")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .elsepageCardSurface(radius: 14)
+
                 BrainRevisionSection(revisions: revisions)
+
                 BrainEvidenceSection(
                     heading: "来自我的阅读",
                     evidence: evidence,
@@ -739,9 +1049,9 @@ private struct BrainThoughtDetailView: View {
                 )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(ElsepageTheme.Spacing.pageInset)
+            .padding(ElsepageSpacing.page)
         }
-        .background(Color.elsepageBackground)
+        .background(ElsepageColor.canvas.ignoresSafeArea())
         .navigationTitle(thought.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadEvidence() }
@@ -785,35 +1095,59 @@ private struct BrainThoughtDetailView: View {
 }
 
 /// The thought's evolution timeline (brain.md §10, phase 18): every replaced
-/// statement, newest first. The current statement lives above; this is the
-/// traceable path it took to get here.
+/// statement, newest first.
 private struct BrainRevisionSection: View {
     let revisions: [BrainItemRevision]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.small) {
-            Text("我的变化")
-                .font(.headline.weight(.semibold))
+        VStack(alignment: .leading, spacing: 12) {
+            Text("演进")
+                .font(.footnote.weight(.medium))
+                .tracking(0.6)
+                .foregroundStyle(ElsepageColor.textSecondary)
+                .padding(.horizontal, 2)
+
             if revisions.isEmpty {
-                Text("陈述会随讨论不断重写，旧版本留在这里。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                Text("看法随讨论重写时，旧版本会按时间留在这里。")
+                    .font(.footnote)
+                    .foregroundStyle(ElsepageColor.textTertiary)
+                    .padding(.horizontal, 2)
             } else {
-                ForEach(revisions, id: \.revision) { revision in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(revision.content)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(ElsepageDateFormat.yearMonth(revision.createdAt))
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(revisions.enumerated()), id: \.element.revision) { index, revision in
+                        HStack(alignment: .top, spacing: 12) {
+                            VStack(spacing: 0) {
+                                Circle()
+                                    .fill(index == 0 ? ElsepageColor.accent : ElsepageColor.border)
+                                    .frame(width: 7, height: 7)
+                                    .padding(.top, 16)
+                                if index < revisions.count - 1 {
+                                    Rectangle()
+                                        .fill(ElsepageColor.border)
+                                        .frame(width: 1)
+                                        .frame(maxHeight: .infinity)
+                                }
+                            }
+                            .frame(width: 10)
+                            .accessibilityHidden(true)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(revision.content)
+                                    .font(.subheadline)
+                                    .lineSpacing(4)
+                                    .foregroundStyle(ElsepageColor.textSecondary)
+                                    .lineLimit(3)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(ElsepageDateFormat.yearMonth(revision.createdAt))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(ElsepageColor.textTertiary)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .elsepageCardSurface(radius: 12)
+                            .accessibilityElement(children: .combine)
+                        }
                     }
-                    .padding(ElsepageTheme.Spacing.medium)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.elsepageSurface, in: RoundedRectangle(cornerRadius: ElsepageTheme.Radius.small, style: .continuous))
-                    .accessibilityElement(children: .combine)
                 }
             }
         }
@@ -842,26 +1176,38 @@ private struct BrainQuestionDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.large) {
-                VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.small) {
-                    Text("问题")
-                        .font(.headline.weight(.semibold))
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 8) {
+                        Text(brainStateLabel(question.state))
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(ElsepageColor.accentSoft, in: Capsule())
+                            .foregroundStyle(ElsepageColor.accent)
+                        Text(ElsepageDateFormat.yearMonthDay(question.updatedAt))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(ElsepageColor.textTertiary)
+                    }
+
                     Text(question.question)
-                        .font(.body)
+                        .font(.system(.title3, design: .serif, weight: .medium))
+                        .lineSpacing(6)
+                        .foregroundStyle(ElsepageColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
+                        .padding(.leading, 14)
+                        .overlay(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                .fill(ElsepageColor.accent)
+                                .frame(width: 2.5)
+                                .padding(.vertical, 3)
+                        }
                 }
-                HStack(spacing: ElsepageTheme.Spacing.small) {
-                    Text(brainStateLabel(question.state))
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.elsepageInteractive.opacity(0.12), in: Capsule())
-                        .foregroundStyle(Color.elsepageInteractive)
-                    Text("更新于 \(ElsepageDateFormat.yearMonthDay(question.updatedAt))")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .elsepageCardSurface(radius: 14)
+
                 BrainEvidenceSection(
                     heading: "它从哪里来",
                     evidence: evidence,
@@ -870,9 +1216,9 @@ private struct BrainQuestionDetailView: View {
                 )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(ElsepageTheme.Spacing.pageInset)
+            .padding(ElsepageSpacing.page)
         }
-        .background(Color.elsepageBackground)
+        .background(ElsepageColor.canvas.ignoresSafeArea())
         .navigationTitle("问题")
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadEvidence() }
@@ -920,10 +1266,7 @@ private struct BrainQuestionDetailView: View {
     }
 }
 
-/// Evidence block shared by both detail pages. Reflection sources resolve to
-/// original words + a jump back into the book; other source types degrade to
-/// a typed reference line. Empty state is the trust-preserving downgrade:
-/// sources accumulate with discussion, they are never fabricated.
+/// Evidence block shared by both detail pages.
 private struct BrainEvidenceSection: View {
     let heading: String
     let evidence: [BrainEvidence]
@@ -931,16 +1274,23 @@ private struct BrainEvidenceSection: View {
     let openSource: (Book, BookLocator) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.small) {
+        VStack(alignment: .leading, spacing: 12) {
             Text(heading)
-                .font(.headline.weight(.semibold))
+                .font(.footnote.weight(.medium))
+                .tracking(0.6)
+                .foregroundStyle(ElsepageColor.textSecondary)
+                .padding(.horizontal, 2)
+
             if evidence.isEmpty {
                 Text("来源会随讨论逐渐积累。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(.footnote)
+                    .foregroundStyle(ElsepageColor.textTertiary)
+                    .padding(.horizontal, 2)
             } else {
-                ForEach(evidence, id: \.self) { row in
-                    evidenceRow(row)
+                VStack(spacing: 10) {
+                    ForEach(evidence, id: \.self) { row in
+                        evidenceRow(row)
+                    }
                 }
             }
         }
@@ -950,51 +1300,71 @@ private struct BrainEvidenceSection: View {
     private func evidenceRow(_ row: BrainEvidence) -> some View {
         let key = brainEvidenceKey(row.source)
         if let context = contexts[key] {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(context.reflectionText)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(.system(.subheadline, design: .serif))
+                    .lineSpacing(4)
+                    .foregroundStyle(ElsepageColor.textPrimary)
                     .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: ElsepageTheme.Spacing.small) {
+                HStack(spacing: 8) {
                     if let book = context.book {
                         Text("《\(book.title)》")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.elsepageInteractive)
+                            .foregroundStyle(ElsepageColor.textSecondary)
                     }
                     Text(brainRelationLabel(row.relation))
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-                if let book = context.book, let locator = context.locator {
-                    Button("回到《\(book.title)》") { openSource(book, locator) }
-                        .font(.footnote.weight(.medium))
-                        .tint(Color.elsepageInteractive)
+                        .foregroundStyle(ElsepageColor.textTertiary)
+                    Spacer(minLength: 4)
+                    if let book = context.book, let locator = context.locator {
+                        Button {
+                            openSource(book, locator)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text("回看原文")
+                                    .font(.caption.weight(.medium))
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .foregroundStyle(ElsepageColor.accent)
+                            .frame(minHeight: ElsepageSpacing.touchTarget)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
-            .padding(ElsepageTheme.Spacing.medium)
+            .padding(.leading, 12)
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(ElsepageColor.accent.opacity(0.75))
+                    .frame(width: 2.5)
+                    .padding(.vertical, 2)
+            }
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.elsepageSurface, in: RoundedRectangle(cornerRadius: ElsepageTheme.Radius.small, style: .continuous))
+            .elsepageCardSurface(radius: 12)
             .accessibilityElement(children: .combine)
         } else if case .reflection = row.source {
             // Soft-dangling: the reflection was deleted; show nothing for it.
             EmptyView()
         } else {
-            HStack(spacing: ElsepageTheme.Spacing.small) {
+            HStack(spacing: 8) {
                 Text(brainSourceTypeLabel(row.source))
                     .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color.elsepageInteractive.opacity(0.12), in: Capsule())
-                    .foregroundStyle(Color.elsepageInteractive)
+                    .background(ElsepageColor.accentSoft, in: Capsule())
+                    .foregroundStyle(ElsepageColor.accent)
                 Text(brainRelationLabel(row.relation))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ElsepageColor.textSecondary)
                 Spacer(minLength: 4)
             }
-            .padding(ElsepageTheme.Spacing.medium)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.elsepageSurface, in: RoundedRectangle(cornerRadius: ElsepageTheme.Radius.small, style: .continuous))
+            .elsepageCardSurface(radius: 12)
             .accessibilityElement(children: .combine)
         }
     }
@@ -1027,9 +1397,7 @@ private func brainRelationLabel(_ relation: EvidenceRelation) -> String {
     }
 }
 
-/// Lightweight edit sheet for an existing Thought / Question. `Stage` is the
-/// item's stage-or-state enum; there is no creation path here on purpose —
-/// brain items form through reading (phase 17), not through a form.
+/// Lightweight edit sheet for an existing Thought / Question.
 private struct BrainItemEditorSheet<Stage: Hashable>: View {
     let title: String
     let textTitle: String
@@ -1109,7 +1477,6 @@ private struct BrainItemEditorSheet<Stage: Hashable>: View {
     }
 }
 
-
 /// 继续想想(形态 C,phase 19):用户文字存为新反思,Agent 带着置顶的
 /// brain item 流式回应。原文永远是用户的话(F9);回复沉淀在想法里。
 private struct BrainDiscussionSheet: View {
@@ -1125,38 +1492,67 @@ private struct BrainDiscussionSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.large) {
-                    VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.small) {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("正在讨论")
-                            .font(.headline.weight(.semibold))
+                            .font(.caption2.weight(.medium))
+                            .tracking(0.8)
+                            .foregroundStyle(ElsepageColor.textTertiary)
                         Text(BrainContextProvider.titleText(of: item))
-                            .font(.subheadline.weight(.medium))
+                            .font(.system(.callout, design: .serif, weight: .medium))
+                            .lineSpacing(4)
+                            .foregroundStyle(ElsepageColor.textPrimary)
+                            .padding(.leading, 12)
+                            .overlay(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                    .fill(ElsepageColor.accent)
+                                    .frame(width: 2.5)
+                                    .padding(.vertical, 2)
+                            }
                     }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .elsepageCardSurface(radius: 14)
+
                     if !reply.isEmpty || isReplying {
-                        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.small) {
-                            Text("页外的回应")
-                                .font(.headline.weight(.semibold))
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("页外")
+                                .font(.caption.weight(.medium))
+                                .tracking(0.6)
+                                .foregroundStyle(ElsepageColor.textSecondary)
                             Text(reply.isEmpty ? "…" : reply)
                                 .font(.body)
+                                .lineSpacing(5)
+                                .foregroundStyle(ElsepageColor.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                         }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(ElsepageColor.surfaceSecondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(alignment: .top) {
+                            Rectangle()
+                                .fill(ElsepageColor.accent)
+                                .frame(height: 2.5)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
+
                     if finished {
                         Label("已存入想法", systemImage: "checkmark.circle")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.elsepageInteractive)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(ElsepageColor.accent)
                     }
                     if let errorMessage {
                         Text(errorMessage)
                             .font(.caption)
-                            .foregroundStyle(Color.elsepageDanger)
+                            .foregroundStyle(ElsepageColor.danger)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(ElsepageTheme.Spacing.pageInset)
+                .padding(ElsepageSpacing.page)
             }
-            .background(Color.elsepageBackground)
+            .background(ElsepageColor.canvas.ignoresSafeArea())
             .navigationTitle("继续想想")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1165,19 +1561,39 @@ private struct BrainDiscussionSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                HStack(alignment: .bottom, spacing: ElsepageTheme.Spacing.small) {
-                    TextField("写下此刻的想法…", text: $draft, axis: .vertical)
-                        .lineLimit(1...4)
-                        .textFieldStyle(.roundedBorder)
-                    Button(action: submit) {
-                        Image(systemName: isReplying ? "ellipsis.circle" : "arrow.up.circle.fill")
-                            .font(.title2)
+                VStack(spacing: 0) {
+                    Rectangle()
+                        .fill(ElsepageColor.border)
+                        .frame(height: ElsepageBorder.hairline)
+                    HStack(alignment: .bottom, spacing: 10) {
+                        TextField("写下此刻的想法…", text: $draft, axis: .vertical)
+                            .lineLimit(1...4)
+                            .font(.body)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(ElsepageColor.canvas, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline)
+                            )
+                        Button(action: submit) {
+                            Image(systemName: isReplying ? "ellipsis.circle" : "arrow.up.circle.fill")
+                                .font(.system(size: 26))
+                                .foregroundStyle(
+                                    isReplying || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                        ? ElsepageColor.textTertiary
+                                        : ElsepageColor.accent
+                                )
+                                .frame(width: ElsepageSpacing.touchTarget, height: ElsepageSpacing.touchTarget)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isReplying || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityLabel("发送")
                     }
-                    .disabled(isReplying || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .frame(minHeight: 44)
+                    .padding(.horizontal, ElsepageSpacing.page)
+                    .padding(.vertical, 10)
+                    .background(ElsepageColor.surface)
                 }
-                .padding(ElsepageTheme.Spacing.medium)
-                .background(Color.elsepageSurface)
             }
         }
     }

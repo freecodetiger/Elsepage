@@ -4,15 +4,34 @@ import LibraryCore
 import ReaderCore
 import ReflectionCore
 import SwiftUI
+import UIKit
 
 struct ThoughtsView: View {
     @Bindable var model: ThoughtsModel
     @Bindable var settings: SettingsRootModel
+    let bookCover: (Book) -> UIImage?
+    let loadBookCover: (Book) async -> Void
+    let openSource: (Book, BookLocator) -> Void
+
     @State private var showsSettings = false
+    @State private var showsSearch = false
     @State private var searchText = ""
     @State private var grouping: ThoughtsGrouping = .timeline
     @State private var selectedEntry: ReflectionArchiveEntry?
-    let openSource: (Book, BookLocator) -> Void
+
+    init(
+        model: ThoughtsModel,
+        settings: SettingsRootModel,
+        bookCover: @escaping (Book) -> UIImage? = { _ in nil },
+        loadBookCover: @escaping (Book) async -> Void = { _ in },
+        openSource: @escaping (Book, BookLocator) -> Void
+    ) {
+        self.model = model
+        self.settings = settings
+        self.bookCover = bookCover
+        self.loadBookCover = loadBookCover
+        self.openSource = openSource
+    }
 
     private var visibleEntries: [ReflectionArchiveEntry] {
         ThoughtsArchiveProjection.entries(model.entries, matching: searchText, filter: .all)
@@ -20,42 +39,14 @@ struct ThoughtsView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                ElsepageRootHeader(title: "想法") {
-                    Menu {
-                        Picker("分组", selection: $grouping) {
-                            ForEach(ThoughtsGrouping.allCases) { option in
-                                Label(option.title, systemImage: option.systemImage).tag(option)
-                            }
-                        }
-                        Divider()
-                        Button { showsSettings = true } label: {
-                            Label("设置", systemImage: "gearshape")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(Color.elsepageTextPrimary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("更多")
-                }
-                ElsepageSearchField(text: $searchText, prompt: "搜索记录、书名或回应")
-                    .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
-                    .padding(.bottom, 12)
-                Group {
-                    if model.isLoading && model.entries.isEmpty {
-                        ProgressView("正在整理你的记录…")
-                    } else if model.entries.isEmpty {
-                        emptyRecords
-                    } else {
-                        records
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ZStack {
+                ElsepageColor.canvas.ignoresSafeArea()
+                contentBody
             }
-            .background(Color.elsepageBackground.ignoresSafeArea())
+            .overlay(alignment: .top) {
+                floatingControls
+            }
+            .background(ElsepageColor.canvas.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .task { await model.reload() }
             .sheet(isPresented: $showsSettings) {
@@ -64,6 +55,8 @@ struct ThoughtsView: View {
             .navigationDestination(item: $selectedEntry) { entry in
                 ThoughtRecordDetailView(
                     entry: entry,
+                    cover: bookCover(entry.book),
+                    loadCover: { await loadBookCover(entry.book) },
                     journal: model.journalEntries.first(where: { $0.reflection.id == entry.reflection.id }),
                     makeConversation: {
                         model.makeConversation(for: entry.reflection)
@@ -85,96 +78,260 @@ struct ThoughtsView: View {
         }
     }
 
+    // MARK: - Floating Liquid Glass controls
+
+    private var floatingControls: some View {
+        HStack(spacing: ElsepageSpacing.sm) {
+            if showsSearch {
+                ElsepageSearchField(
+                    text: $searchText,
+                    prompt: "搜索记录、书名或回应",
+                    autoFocus: true,
+                    showsBackground: false
+                )
+                .elsepageFloatingGlass(Capsule())
+
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        showsSearch = false
+                        searchText = ""
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .frame(width: ElsepageSpacing.touchTarget, height: ElsepageSpacing.touchTarget)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .elsepageFloatingGlass(Circle())
+                .accessibilityLabel("结束搜索")
+            } else {
+                ElsepageFloatingGlassButton(systemName: "magnifyingglass", accessibilityLabel: "搜索") {
+                    withAnimation(.snappy(duration: 0.2)) { showsSearch = true }
+                }
+                Spacer(minLength: 0)
+                Menu {
+                    Picker("分组", selection: $grouping) {
+                        ForEach(ThoughtsGrouping.allCases) { option in
+                            Label(option.title, systemImage: option.systemImage).tag(option)
+                        }
+                    }
+                } label: {
+                    Image(systemName: grouping == .timeline ? "calendar" : "books.vertical")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .frame(width: ElsepageSpacing.touchTarget, height: ElsepageSpacing.touchTarget)
+                        .contentShape(Circle())
+                }
+                .elsepageFloatingGlass(Circle())
+                .accessibilityLabel("切换分组")
+                .accessibilityValue(grouping.title)
+
+                ElsepageFloatingGlassButton(systemName: "gearshape", accessibilityLabel: "设置") {
+                    showsSettings = true
+                }
+            }
+        }
+        .padding(.horizontal, ElsepageSpacing.page)
+        .padding(.top, 6)
+    }
+
+    // MARK: - Main content
+
+    @ViewBuilder
+    private var contentBody: some View {
+        if model.isLoading && model.entries.isEmpty {
+            ProgressView("正在整理你的记录…")
+                .tint(ElsepageColor.accent)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    masthead
+                        .padding(.bottom, 22)
+
+                    if model.entries.isEmpty {
+                        emptyRecords
+                    } else if visibleEntries.isEmpty {
+                        searchEmptyState
+                    } else if grouping == .timeline {
+                        timelineSections
+                    } else {
+                        bookSections
+                    }
+                }
+                .padding(.horizontal, ElsepageSpacing.page)
+                .padding(.top, 66)
+                .padding(.bottom, 32)
+            }
+            .refreshable { await model.reload() }
+        }
+    }
+
+    private var masthead: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("想法")
+                    .font(.system(size: 28, weight: .medium, design: .serif))
+                    .tracking(0.8)
+                    .foregroundStyle(ElsepageColor.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                if !visibleEntries.isEmpty {
+                    Text(String(format: "%02d", visibleEntries.count))
+                        .font(.footnote.weight(.medium).monospacedDigit())
+                        .foregroundStyle(ElsepageColor.textTertiary)
+                        .accessibilityLabel("共 \(visibleEntries.count) 条想法")
+                }
+            }
+            Rectangle()
+                .fill(ElsepageColor.border)
+                .frame(height: ElsepageBorder.hairline)
+        }
+    }
+
     private var emptyRecords: some View {
-        // No description line: the 想法 page holds records and nothing else,
-        // so the title plus the icon already say what is missing. A second
-        // paragraph here only competed with the tab bar and the search field.
-        ContentUnavailableView(
-            "还没有留下记录",
-            systemImage: "quote.bubble"
-        )
+        VStack(spacing: 14) {
+            Image(systemName: "quote.bubble")
+                .font(.system(size: 28, weight: .ultraLight))
+                .foregroundStyle(ElsepageColor.textTertiary)
+                .accessibilityHidden(true)
+            Text("还没有留下想法")
+                .font(.system(.callout, design: .serif, weight: .medium))
+                .tracking(0.5)
+                .foregroundStyle(ElsepageColor.textSecondary)
+            Text("合上书页后的片刻思索，会按时间沉淀在这里")
+                .font(.footnote)
+                .foregroundStyle(ElsepageColor.textTertiary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 110)
+        .padding(.horizontal, 24)
     }
 
     private var searchEmptyState: some View {
-        ContentUnavailableView.search(text: searchText)
-            .frame(maxWidth: .infinity)
-            .padding(.top, ElsepageTheme.Spacing.xLarge)
+        VStack(spacing: 12) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 26, weight: .ultraLight))
+                .foregroundStyle(ElsepageColor.textTertiary)
+                .accessibilityHidden(true)
+            Text("没有找到与「\(searchText)」相关的记录")
+                .font(.subheadline)
+                .foregroundStyle(ElsepageColor.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 96)
+        .padding(.horizontal, 24)
     }
 
-    private var records: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 32) {
-                if visibleEntries.isEmpty {
-                    searchEmptyState
-                } else if grouping == .timeline {
-                    timelineSections
-                } else {
-                    bookSections
-                }
-            }
-            .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
-        }
-        .refreshable { await model.reload() }
-    }
+    // MARK: - Sections
 
     private var timelineSections: some View {
-        ForEach(ThoughtsArchiveProjection.monthSections(visibleEntries)) { section in
-            archiveSection(
-                title: ElsepageDateFormat.monthTitle(section.month),
-                subtitle: "\(section.entries.count) 条"
-            ) {
-                entryCards(section.entries, showsBook: true)
+        VStack(alignment: .leading, spacing: 28) {
+            ForEach(ThoughtsArchiveProjection.monthSections(visibleEntries)) { section in
+                VStack(alignment: .leading, spacing: 12) {
+                    sectionHeader(
+                        title: ElsepageDateFormat.monthTitle(section.month),
+                        count: section.entries.count
+                    )
+                    VStack(spacing: 12) {
+                        ForEach(section.entries) { entry in
+                            Button {
+                                selectedEntry = entry
+                            } label: {
+                                ThoughtCard(
+                                    entry: entry,
+                                    cover: bookCover(entry.book),
+                                    showsBookAnchor: true
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .task(id: entry.book.id) {
+                                await loadBookCover(entry.book)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     private var bookSections: some View {
-        ForEach(ThoughtsArchiveProjection.bookSections(visibleEntries)) { section in
-            archiveSection(
-                title: section.book.title,
-                subtitle: "\(section.entries.count) 条"
-            ) {
-                entryCards(section.entries, showsBook: false)
+        VStack(alignment: .leading, spacing: 28) {
+            ForEach(ThoughtsArchiveProjection.bookSections(visibleEntries)) { section in
+                VStack(alignment: .leading, spacing: 12) {
+                    bookSectionHeader(book: section.book, count: section.entries.count)
+                        .task(id: section.book.id) {
+                            await loadBookCover(section.book)
+                        }
+                    VStack(spacing: 10) {
+                        ForEach(section.entries) { entry in
+                            Button {
+                                selectedEntry = entry
+                            } label: {
+                                ThoughtCard(
+                                    entry: entry,
+                                    cover: nil,
+                                    showsBookAnchor: false
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
             }
         }
     }
 
-    private func archiveSection<Content: View>(
-        title: String,
-        subtitle: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(Color.elsepageTextPrimary)
-                Spacer()
-                Text(subtitle)
-                    .font(.footnote)
-                    .foregroundStyle(Color.elsepageTextTertiary)
-            }
-            .padding(.bottom, 8)
-            content()
+    private func sectionHeader(title: String, count: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.footnote.weight(.medium))
+                .tracking(0.6)
+                .foregroundStyle(ElsepageColor.textSecondary)
+            Spacer(minLength: 8)
+            Text(String(format: "%02d", count))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(ElsepageColor.textTertiary)
+                .accessibilityLabel("\(count) 条")
         }
+        .padding(.horizontal, 2)
     }
 
-    private func entryCards(_ entries: [ReflectionArchiveEntry], showsBook: Bool) -> some View {
-        VStack(spacing: 0) {
-            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                Button {
-                    selectedEntry = entry
-                } label: {
-                    ThoughtCard(entry: entry, showsBook: showsBook)
-                }
-                .buttonStyle(.plain)
-                if index < entries.count - 1 {
-                    Divider()
+    private func bookSectionHeader(book: Book, count: Int) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            ElsepageBookCover(
+                image: bookCover(book),
+                title: book.title,
+                author: nil,
+                seed: book.id.hashValue,
+                showsShadow: true,
+                width: 34,
+                cornerRadius: 3
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(book.title)
+                    .font(.system(.subheadline, design: .serif, weight: .medium))
+                    .tracking(0.3)
+                    .foregroundStyle(ElsepageColor.textPrimary)
+                    .lineLimit(1)
+                if let author = book.author, !author.isEmpty {
+                    Text(author)
+                        .font(.caption)
+                        .foregroundStyle(ElsepageColor.textTertiary)
+                        .lineLimit(1)
                 }
             }
+            Spacer(minLength: 8)
+            Text(String(format: "%02d", count))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(ElsepageColor.textTertiary)
+                .accessibilityLabel("\(count) 条")
         }
+        .padding(.horizontal, 2)
     }
 }
 
@@ -197,44 +354,100 @@ private enum ThoughtsGrouping: String, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Editorial Index Card
+
 private struct ThoughtCard: View {
     let entry: ReflectionArchiveEntry
-    let showsBook: Bool
+    let cover: UIImage?
+    let showsBookAnchor: Bool
 
     private var summaryText: String {
         entry.summary?.text ?? Self.fallbackSummary(entry.reflection.displayText)
     }
 
+    private var hasAgentReply: Bool {
+        entry.derivedAgentResponse != nil
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            metadata
-            Text(summaryText)
-                .font(.headline)
-                .foregroundStyle(Color.elsepageTextPrimary)
-                .multilineTextAlignment(.leading)
-                .lineLimit(2)
+        HStack(alignment: .top, spacing: 14) {
+            if showsBookAnchor {
+                ElsepageBookCover(
+                    image: cover,
+                    title: entry.book.title,
+                    author: nil,
+                    seed: entry.book.id.hashValue,
+                    showsShadow: true,
+                    width: 38,
+                    cornerRadius: 3.5
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text(summaryText)
+                    .font(.system(.callout, design: .serif, weight: .medium))
+                    .tracking(0.2)
+                    .lineSpacing(5)
+                    .foregroundStyle(ElsepageColor.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                metaRow
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, showsBookAnchor ? 0 : 12)
+            .overlay(alignment: .leading) {
+                if !showsBookAnchor {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(hasAgentReply ? ElsepageColor.accent.opacity(0.75) : ElsepageColor.border)
+                        .frame(width: 2.5)
+                        .padding(.vertical, 2)
+                }
+            }
         }
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 16)
-        .contentShape(Rectangle())
+        .elsepageCardSurface(radius: 14)
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityHint("打开这条阅读记录")
     }
 
-    private var metadata: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            if showsBook {
+    private var metaRow: some View {
+        HStack(alignment: .center, spacing: 6) {
+            if showsBookAnchor {
                 Text(entry.book.title)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.elsepageTextPrimary)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(ElsepageColor.textSecondary)
                     .lineLimit(1)
                 Text("·")
-                    .font(.footnote)
-                    .foregroundStyle(Color.elsepageTextTertiary)
+                    .font(.caption)
+                    .foregroundStyle(ElsepageColor.textTertiary)
             }
             Text(ElsepageDateFormat.shortDate(entry.reflection.createdAt))
-                .font(.footnote)
-                .foregroundStyle(Color.elsepageTextTertiary)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(ElsepageColor.textTertiary)
+
+            Spacer(minLength: 6)
+
+            if !entry.connections.isEmpty {
+                HStack(spacing: 3) {
+                    Image(systemName: "link")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("\(entry.connections.count)")
+                        .font(.caption2.monospacedDigit())
+                }
+                .foregroundStyle(ElsepageColor.accent)
+                .accessibilityLabel("关联 \(entry.connections.count) 条过往想法")
+            }
+
+            if hasAgentReply {
+                Circle()
+                    .fill(ElsepageColor.accent.opacity(0.78))
+                    .frame(width: 5, height: 5)
+                    .accessibilityHidden(true)
+            }
         }
     }
 
@@ -255,8 +468,12 @@ private struct ThoughtCard: View {
     }
 }
 
+// MARK: - Detail View
+
 private struct ThoughtRecordDetailView: View {
     let entry: ReflectionArchiveEntry
+    let cover: UIImage?
+    let loadCover: () async -> Void
     let journal: JournalEntry?
     let makeConversation: () -> ReflectionConversationModel
     let openSource: (Book, BookLocator) -> Void
@@ -274,13 +491,15 @@ private struct ThoughtRecordDetailView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
+            ElsepageColor.canvas.ignoresSafeArea()
+
             Group {
                 if let conversation {
                     ReflectionConversationView(
                         model: conversation,
                         header: AnyView(
-                            ThoughtRecordHeader(entry: entry)
-                                .padding(.top, 48)
+                            ThoughtRecordHeader(entry: entry, cover: cover)
+                                .padding(.top, 56)
                         ),
                         recordExtras: recordExtras,
                         rootTextOverride: entry.reflection.originalText,
@@ -295,6 +514,8 @@ private struct ThoughtRecordDetailView: View {
                     )
                 } else {
                     ProgressView()
+                        .tint(ElsepageColor.accent)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .task {
                             if conversation == nil {
                                 conversation = makeConversation()
@@ -303,55 +524,73 @@ private struct ThoughtRecordDetailView: View {
                 }
             }
 
-            ElsepageIconButton(
+            ElsepageFloatingGlassButton(
                 systemName: "chevron.left",
                 accessibilityLabel: "返回想法列表"
             ) {
                 dismiss()
             }
-            .padding(.leading, 16)
-            .padding(.top, 8)
+            .padding(.leading, ElsepageSpacing.page)
+            .padding(.top, 6)
         }
         .toolbar(.hidden, for: .navigationBar)
+        .task(id: entry.book.id) {
+            await loadCover()
+        }
     }
 }
 
 private struct ThoughtRecordHeader: View {
     let entry: ReflectionArchiveEntry
+    let cover: UIImage?
 
     private var summaryText: String {
         entry.summary?.text ?? Self.fallbackSummary(entry.reflection.displayText)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.medium) {
-            HStack(alignment: .firstTextBaseline, spacing: ElsepageTheme.Spacing.xSmall) {
-                Text(entry.book.title)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.elsepageTextSecondary)
-                Text("·")
-                    .foregroundStyle(Color.elsepageTextTertiary)
-                Text(ElsepageDateFormat.shortDate(entry.reflection.createdAt))
-                    .font(.caption)
-                    .foregroundStyle(Color.elsepageTextTertiary)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .center, spacing: 12) {
+                ElsepageBookCover(
+                    image: cover,
+                    title: entry.book.title,
+                    author: nil,
+                    seed: entry.book.id.hashValue,
+                    showsShadow: true,
+                    width: 38,
+                    cornerRadius: 3.5
+                )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.book.title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .lineLimit(1)
+                    Text(ElsepageDateFormat.yearMonthDay(entry.reflection.createdAt))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(ElsepageColor.textTertiary)
+                }
+                Spacer(minLength: 0)
             }
 
-            HStack(alignment: .top, spacing: ElsepageTheme.Spacing.small) {
-                ZStack {
-                    Circle()
-                        .fill(Color.elsepageTextPrimary)
-                        .frame(width: 36, height: 36)
-                    Text("概")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.elsepageBackground)
+            Text(summaryText)
+                .font(.system(.title3, design: .serif, weight: .medium))
+                .tracking(0.2)
+                .lineSpacing(5)
+                .foregroundStyle(ElsepageColor.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(ElsepageColor.accent)
+                        .frame(width: 2.5)
+                        .padding(.vertical, 3)
                 }
-                Text(summaryText)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(Color.elsepageTextPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+
+            Rectangle()
+                .fill(ElsepageColor.border)
+                .frame(height: ElsepageBorder.hairline)
         }
-        .padding(.bottom, ElsepageTheme.Spacing.small)
+        .padding(.bottom, 4)
     }
 
     private static func fallbackSummary(_ text: String) -> String {
@@ -371,39 +610,64 @@ private struct ThoughtRecordExtras: View {
     let journal: JournalEntry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.medium) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("这次留下")
-                .font(.caption2.weight(.semibold))
-                .tracking(0.7)
-                .foregroundStyle(Color.elsepageTextTertiary)
+                .font(.caption2.weight(.medium))
+                .tracking(1.0)
+                .foregroundStyle(ElsepageColor.textTertiary)
 
             if !journal.whatIThink.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text("想法")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.elsepageTextSecondary)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(ElsepageColor.textSecondary)
                     ForEach(journal.whatIThink.prefix(3), id: \.id) { thought in
-                        Text("· \(thought.thought)")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.elsepageTextPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(alignment: .top, spacing: 10) {
+                            Circle()
+                                .fill(ElsepageColor.accent)
+                                .frame(width: 5, height: 5)
+                                .padding(.top, 8)
+                                .accessibilityHidden(true)
+                            Text(thought.thought)
+                                .font(.subheadline)
+                                .lineSpacing(4)
+                                .foregroundStyle(ElsepageColor.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
 
+            if !journal.whatIThink.isEmpty && !journal.questions.isEmpty {
+                Rectangle()
+                    .fill(ElsepageColor.border)
+                    .frame(height: ElsepageBorder.hairline)
+            }
+
             if !journal.questions.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text("问题")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.elsepageTextSecondary)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(ElsepageColor.textSecondary)
                     ForEach(journal.questions.prefix(2)) { question in
-                        Text("· \(question.text)")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.elsepageTextPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(alignment: .top, spacing: 10) {
+                            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                                .fill(ElsepageColor.accent.opacity(0.7))
+                                .frame(width: 2, height: 14)
+                                .padding(.top, 3)
+                                .accessibilityHidden(true)
+                            Text(question.text)
+                                .font(.subheadline)
+                                .lineSpacing(4)
+                                .foregroundStyle(ElsepageColor.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .elsepageCardSurface(radius: 14)
     }
 }
