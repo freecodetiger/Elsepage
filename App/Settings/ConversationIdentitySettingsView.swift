@@ -115,6 +115,8 @@ struct ConversationIdentitySettingsView: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(ElsepageColor.canvas.ignoresSafeArea())
         .navigationTitle("对话身份")
         .navigationBarTitleDisplayMode(.inline)
     }

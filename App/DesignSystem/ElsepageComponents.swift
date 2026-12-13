@@ -201,89 +201,12 @@ struct ElsepageBookCover: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                editorialPrintMotif(variant: abs(seed) % 4)
+                Image(uiImage: EditorialCoverMotifCache.image(variant: abs(seed) % 4))
+                    .resizable()
+                    .scaledToFill()
+                    .allowsHitTesting(false)
             }
         }
-    }
-
-    /// Deterministic modernist print-edition graphic for coverless EPUBs,
-    /// shifting visual recognition from dense text toward shape and color.
-    private func editorialPrintMotif(variant: Int) -> some View {
-        Canvas { context, size in
-            let w = size.width
-            let h = size.height
-            let strokeColor = Color.white.opacity(0.18)
-            let softFill = Color.white.opacity(0.08)
-
-            switch variant {
-            case 0:
-                // Concentric editorial arcs radiating from upper-right.
-                let origin = CGPoint(x: w * 0.86, y: h * 0.24)
-                for factor in [0.24, 0.42, 0.62] as [CGFloat] {
-                    let r = w * factor
-                    let rect = CGRect(x: origin.x - r, y: origin.y - r, width: r * 2, height: r * 2)
-                    context.stroke(Path(ellipseIn: rect), with: .color(strokeColor), lineWidth: 0.8)
-                }
-                let discR = w * 0.17
-                context.fill(
-                    Path(ellipseIn: CGRect(x: origin.x - discR, y: origin.y - discR, width: discR * 2, height: discR * 2)),
-                    with: .color(softFill)
-                )
-                var rule = Path()
-                rule.move(to: CGPoint(x: w * 0.12, y: h * 0.66))
-                rule.addLine(to: CGPoint(x: w * 0.88, y: h * 0.66))
-                context.stroke(rule, with: .color(Color.white.opacity(0.14)), lineWidth: 0.6)
-
-            case 1:
-                // Swiss golden-ratio tonal horizon plate & registration line.
-                let plate = CGRect(x: w * 0.12, y: h * 0.11, width: w * 0.76, height: h * 0.48)
-                context.fill(Path(roundedRect: plate, cornerRadius: 2), with: .color(softFill))
-                context.stroke(Path(roundedRect: plate, cornerRadius: 2), with: .color(strokeColor), lineWidth: 0.7)
-                let innerDisc = CGRect(x: w * 0.34, y: h * 0.23, width: w * 0.32, height: w * 0.32)
-                context.fill(Path(ellipseIn: innerDisc), with: .color(Color.white.opacity(0.10)))
-
-            case 2:
-                // Classical modernist arch framing quiet bookcloth space.
-                let archW = w * 0.56
-                let archH = h * 0.44
-                let left = (w - archW) / 2
-                let top = h * 0.14
-                var arch = Path()
-                arch.move(to: CGPoint(x: left, y: top + archH))
-                arch.addLine(to: CGPoint(x: left, y: top + archW / 2))
-                arch.addArc(
-                    center: CGPoint(x: left + archW / 2, y: top + archW / 2),
-                    radius: archW / 2,
-                    startAngle: .degrees(180),
-                    endAngle: .degrees(0),
-                    clockwise: false
-                )
-                arch.addLine(to: CGPoint(x: left + archW, y: top + archH))
-                arch.closeSubpath()
-                context.fill(arch, with: .color(softFill))
-                context.stroke(arch, with: .color(strokeColor), lineWidth: 0.8)
-
-            default:
-                // Serene tonal sun disc + minimal horizontal horizon bar.
-                let r = w * 0.25
-                let center = CGPoint(x: w * 0.54, y: h * 0.34)
-                context.fill(
-                    Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
-                    with: .color(Color.white.opacity(0.11))
-                )
-                let ring = r * 1.38
-                context.stroke(
-                    Path(ellipseIn: CGRect(x: center.x - ring, y: center.y - ring, width: ring * 2, height: ring * 2)),
-                    with: .color(Color.white.opacity(0.12)),
-                    lineWidth: 0.65
-                )
-                var band = Path()
-                band.move(to: CGPoint(x: w * 0.14, y: h * 0.64))
-                band.addLine(to: CGPoint(x: w * 0.86, y: h * 0.64))
-                context.stroke(band, with: .color(strokeColor), lineWidth: 0.7)
-            }
-        }
-        .allowsHitTesting(false)
     }
 
     var body: some View {
@@ -353,41 +276,105 @@ struct ElsepageBookCover: View {
 
 
 
-/// The top row shared by 书架 / 想法 / 我的: the large title and the trailing
-/// glass capsule on one line. The title no longer sits in a second row below
-/// the toolbar; the content starts below the search field (if any).
-struct ElsepageRootHeader<Actions: View>: View {
-    let title: String
-    let actions: Actions
+/// Pre-rendered modernist print-edition motif sprites cached once at launch
+/// so coverless EPUBs draw a single GPU texture instead of live Canvas paths
+/// on every shelf swipe or grid scroll frame.
+private enum EditorialCoverMotifCache {
+    static let sprites: [UIImage] = (0..<4).map(render)
 
-    init(title: String, @ViewBuilder actions: () -> Actions) {
-        self.title = title
-        self.actions = actions()
+    static func image(variant: Int) -> UIImage {
+        sprites[abs(variant) % sprites.count]
     }
 
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Text(title)
-                .font(.largeTitle.bold())
-                .foregroundStyle(Color.elsepageTextPrimary)
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            HStack(spacing: 0) {
-                actions
+    private static func render(variant: Int) -> UIImage {
+        let size = CGSize(width: 240, height: 360)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let cg = renderer.cgContext
+            let w = size.width
+            let h = size.height
+            let stroke = UIColor.white.withAlphaComponent(0.18).cgColor
+            let softFill = UIColor.white.withAlphaComponent(0.08).cgColor
+
+            switch variant {
+            case 0:
+                let origin = CGPoint(x: w * 0.86, y: h * 0.24)
+                cg.setStrokeColor(stroke)
+                cg.setLineWidth(1.0)
+                for factor in [0.24, 0.42, 0.62] as [CGFloat] {
+                    let r = w * factor
+                    cg.strokeEllipse(in: CGRect(x: origin.x - r, y: origin.y - r, width: r * 2, height: r * 2))
+                }
+                let discR = w * 0.17
+                cg.setFillColor(softFill)
+                cg.fillEllipse(in: CGRect(x: origin.x - discR, y: origin.y - discR, width: discR * 2, height: discR * 2))
+                cg.setStrokeColor(UIColor.white.withAlphaComponent(0.14).cgColor)
+                cg.setLineWidth(0.8)
+                cg.move(to: CGPoint(x: w * 0.12, y: h * 0.66))
+                cg.addLine(to: CGPoint(x: w * 0.88, y: h * 0.66))
+                cg.strokePath()
+
+            case 1:
+                let plate = CGRect(x: w * 0.12, y: h * 0.11, width: w * 0.76, height: h * 0.48)
+                let path = UIBezierPath(roundedRect: plate, cornerRadius: 3)
+                cg.setFillColor(softFill)
+                cg.addPath(path.cgPath)
+                cg.fillPath()
+                cg.setStrokeColor(stroke)
+                cg.setLineWidth(0.9)
+                cg.addPath(path.cgPath)
+                cg.strokePath()
+                let innerDisc = CGRect(x: w * 0.34, y: h * 0.23, width: w * 0.32, height: w * 0.32)
+                cg.setFillColor(UIColor.white.withAlphaComponent(0.10).cgColor)
+                cg.fillEllipse(in: innerDisc)
+
+            case 2:
+                let archW = w * 0.56
+                let archH = h * 0.44
+                let left = (w - archW) / 2
+                let top = h * 0.14
+                let arch = UIBezierPath()
+                arch.move(to: CGPoint(x: left, y: top + archH))
+                arch.addLine(to: CGPoint(x: left, y: top + archW / 2))
+                arch.addArc(
+                    withCenter: CGPoint(x: left + archW / 2, y: top + archW / 2),
+                    radius: archW / 2,
+                    startAngle: .pi,
+                    endAngle: 0,
+                    clockwise: true
+                )
+                arch.addLine(to: CGPoint(x: left + archW, y: top + archH))
+                arch.close()
+                cg.setFillColor(softFill)
+                cg.addPath(arch.cgPath)
+                cg.fillPath()
+                cg.setStrokeColor(stroke)
+                cg.setLineWidth(1.0)
+                cg.addPath(arch.cgPath)
+                cg.strokePath()
+
+            default:
+                let r = w * 0.25
+                let center = CGPoint(x: w * 0.54, y: h * 0.34)
+                cg.setFillColor(UIColor.white.withAlphaComponent(0.11).cgColor)
+                cg.fillEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+                let ring = r * 1.38
+                cg.setStrokeColor(UIColor.white.withAlphaComponent(0.12).cgColor)
+                cg.setLineWidth(0.85)
+                cg.strokeEllipse(in: CGRect(x: center.x - ring, y: center.y - ring, width: ring * 2, height: ring * 2))
+                cg.setStrokeColor(stroke)
+                cg.setLineWidth(0.9)
+                cg.move(to: CGPoint(x: w * 0.14, y: h * 0.64))
+                cg.addLine(to: CGPoint(x: w * 0.86, y: h * 0.64))
+                cg.strokePath()
             }
-            .frame(height: 44)
-            .elsepageHeaderGlass()
         }
-        .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
-        .padding(.top, 8)
-        .padding(.bottom, 12)
     }
 }
 
-/// The native-looking search field used below the header. The system
-/// `.searchable` bar is tied to the navigation bar, so the custom header owns
-/// this field instead.
+/// The native-looking search field used below or inside floating glass chrome.
 struct ElsepageSearchField: View {
     @Binding var text: String
     let prompt: String
@@ -445,32 +432,6 @@ struct ElsepageSearchField: View {
             // it is inserted, so focus has to wait one tick.
             DispatchQueue.main.async { isFocused = true }
         }
-    }
-}
-
-private struct HeaderGlass: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if reduceTransparency {
-            content
-                .background(Color.elsepageSurface, in: Capsule())
-                .overlay(Capsule().stroke(Color.elsepageBorder, lineWidth: 0.5))
-        } else if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: Capsule())
-        } else {
-            content
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.elsepageBorder.opacity(0.6), lineWidth: 0.5))
-                .shadow(color: Color.black.opacity(0.08), radius: 10, y: 3)
-        }
-    }
-}
-
-private extension View {
-    func elsepageHeaderGlass() -> some View {
-        modifier(HeaderGlass())
     }
 }
 

@@ -229,8 +229,8 @@ private final class ElsepageSplitBarHost: UIView {
     /// Reports the compose button's window frame so the shelf's drag gesture
     /// can resolve a drop on it. Fires from layout, not from a view update.
     var onComposeFrameChange: ((CGRect) -> Void)?
-    private lazy var tabBarLeading = tabBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 0)
-    private lazy var tabBarTrailing = tabBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -64)
+    private lazy var tabBarLeading = tabBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 32)
+    private lazy var tabBarTrailing = tabBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -32)
 
     override init(frame: CGRect) {
         super.init(frame: frame)

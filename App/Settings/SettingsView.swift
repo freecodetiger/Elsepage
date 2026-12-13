@@ -23,7 +23,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("AI 模型与连接") {
+                Section("AI 连接") {
                     NavigationLink {
                         ChatProviderView(model: model.chat) {
                             await model.deleteChatConfiguration()
@@ -31,37 +31,10 @@ struct SettingsView: View {
                     } label: {
                         statusRow(title: "聊天模型", status: model.chatStatusText, muted: model.chatStatusColorIsMuted, icon: "bubble.left.and.bubble.right")
                     }
-                    NavigationLink {
-                        EmbeddingSettingsView(model: model.rag)
-                    } label: {
-                        statusRow(title: "Embedding", status: model.embeddingStatusText, muted: model.embeddingStatusColorIsMuted, icon: "square.grid.2x2")
-                    }
-                    NavigationLink {
-                        RerankerSettingsView(model: model.rag)
-                    } label: {
-                        statusRow(title: "Reranker", status: model.rerankerStatusText, muted: model.rerankerStatusColorIsMuted, icon: "arrow.up.and.down")
-                    }
-                }
-
-                if model.ragManagement != nil {
-                    Section("检索 (RAG)") {
-                        NavigationLink {
-                            RAGManagementView(model: model.ragManagement!)
-                        } label: {
-                            statusRow(title: "每本书的检索进度", status: "索引状态与重新嵌入", muted: true, icon: "doc.text.magnifyingglass")
-                        }
-                    }
                 }
 
                 Section {
                     Toggle("默认保存录音", isOn: $saveAudioByDefault)
-                } header: {
-                    Text("反思")
-                } footer: {
-                    Text("仅在你主动开始录音后生效；打开反思页面不会自动开启麦克风。当前录音仍可在保存前关闭。")
-                }
-
-                Section("表达") {
                     NavigationLink {
                         ConversationIdentitySettingsView()
                     } label: {
@@ -72,19 +45,23 @@ struct SettingsView: View {
                             icon: "person.2"
                         )
                     }
+                } header: {
+                    Text("反思与表达")
+                } footer: {
+                    Text("录音仅在你主动开始录音后生效；打开反思页面不会自动开启麦克风。")
                 }
 
-                Section("诊断") {
+                Section("高级") {
                     NavigationLink {
-                        DiagnosticsView(model: model.diagnostics)
+                        AdvancedRetrievalSettingsView(model: model)
                     } label: {
-                        statusRow(title: "路由诊断", status: model.diagnosticsSummary, muted: true, icon: "chart.bar")
+                        statusRow(
+                            title: "高级与检索",
+                            status: "Embedding · Reranker · 诊断",
+                            muted: true,
+                            icon: "slider.horizontal.3"
+                        )
                     }
-                    #if DEBUG
-                    if ProcessInfo.processInfo.arguments.contains("-pulse") {
-                        NavigationLink("网络请求（Pulse）") { ConsoleView() }
-                    }
-                    #endif
                 }
 
                 Section("数据与隐私") {
@@ -95,6 +72,8 @@ struct SettingsView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(ElsepageColor.canvas.ignoresSafeArea())
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
@@ -186,6 +165,8 @@ struct ChatProviderView: View {
                 Section { Label(status, systemImage: "checkmark.circle.fill").foregroundStyle(Color.elsepageSuccess) }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(ElsepageColor.canvas.ignoresSafeArea())
         .navigationTitle("聊天模型")
         .navigationBarTitleDisplayMode(.inline)
         .alert("操作失败", isPresented: Binding(
@@ -253,6 +234,8 @@ struct EmbeddingSettingsView: View {
             }
             .disabled(model.isEmbeddingWorking)
         }
+        .scrollContentBackground(.hidden)
+        .background(ElsepageColor.canvas.ignoresSafeArea())
         .navigationTitle("Embedding")
         .navigationBarTitleDisplayMode(.inline)
         .alert("操作失败", isPresented: errorBinding) {
@@ -315,6 +298,8 @@ struct RerankerSettingsView: View {
             }
             .disabled(model.isRerankerWorking)
         }
+        .scrollContentBackground(.hidden)
+        .background(ElsepageColor.canvas.ignoresSafeArea())
         .navigationTitle("Reranker")
         .navigationBarTitleDisplayMode(.inline)
         .alert("操作失败", isPresented: Binding(
@@ -388,6 +373,8 @@ struct DiagnosticsView: View {
                 Section { Text("暂无诊断数据") }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(ElsepageColor.canvas.ignoresSafeArea())
         .navigationTitle("路由诊断")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.reload() }
@@ -490,6 +477,8 @@ struct DataSettingsView: View {
                 Text("包含不可撤销的批量清除与重置操作。")
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(ElsepageColor.canvas.ignoresSafeArea())
         .task { model.refreshAudioStorage() }
         .navigationTitle("数据与隐私")
         .navigationBarTitleDisplayMode(.inline)
@@ -538,6 +527,8 @@ private struct AdvancedDataCleanupView: View {
 
             wipeSection
         }
+        .scrollContentBackground(.hidden)
+        .background(ElsepageColor.canvas.ignoresSafeArea())
         .navigationTitle("高级数据清理")
         .navigationBarTitleDisplayMode(.inline)
         .alert("操作失败", isPresented: Binding(
@@ -638,4 +629,70 @@ private struct AdvancedDataCleanupView: View {
         "Provider 配置与 API Key（Keychain）",
         "全部本地偏好设置",
     ]
+}
+
+// MARK: - 高级与检索（二级收拢）
+
+private struct AdvancedRetrievalSettingsView: View {
+    @Bindable var model: SettingsRootModel
+
+    var body: some View {
+        List {
+            Section("语义检索与精排") {
+                NavigationLink {
+                    EmbeddingSettingsView(model: model.rag)
+                } label: {
+                    row(title: "Embedding", status: model.embeddingStatusText, muted: model.embeddingStatusColorIsMuted, icon: "square.grid.2x2")
+                }
+                NavigationLink {
+                    RerankerSettingsView(model: model.rag)
+                } label: {
+                    row(title: "Reranker", status: model.rerankerStatusText, muted: model.rerankerStatusColorIsMuted, icon: "arrow.up.and.down")
+                }
+            }
+
+            if let ragManagement = model.ragManagement {
+                Section("索引管理") {
+                    NavigationLink {
+                        RAGManagementView(model: ragManagement)
+                    } label: {
+                        row(title: "每本书的检索进度", status: "索引状态与重新嵌入", muted: true, icon: "doc.text.magnifyingglass")
+                    }
+                }
+            }
+
+            Section("诊断") {
+                NavigationLink {
+                    DiagnosticsView(model: model.diagnostics)
+                } label: {
+                    row(title: "路由诊断", status: model.diagnosticsSummary, muted: true, icon: "chart.bar")
+                }
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-pulse") {
+                    NavigationLink("网络请求（Pulse）") { ConsoleView() }
+                }
+                #endif
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .navigationTitle("高级与检索")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(title: String, status: String, muted: Bool, icon: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .foregroundStyle(.tint)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(muted ? Color.secondary : Color.elsepageSuccess)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
 }

@@ -445,10 +445,19 @@ struct LibraryView: View {
     @ViewBuilder
     private func searchResults(_ model: LibraryModel, width: CGFloat) -> some View {
         if model.visibleBooks.isEmpty {
-            ContentUnavailableView.search(text: model.searchQuery)
-                .frame(maxWidth: .infinity, minHeight: 260)
-                .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
-                .padding(.top, 64)
+            VStack(spacing: 12) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 26, weight: .ultraLight))
+                    .foregroundStyle(ElsepageColor.textTertiary)
+                    .accessibilityHidden(true)
+                Text("没有找到与「\(model.searchQuery)」相关的书籍")
+                    .font(.subheadline)
+                    .foregroundStyle(ElsepageColor.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+            .padding(.top, 140)
         } else {
             bookGrid(model.visibleBooks, width: width)
                 .padding(.top, 64)

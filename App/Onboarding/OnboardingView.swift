@@ -15,6 +15,7 @@ struct OnboardingView: View {
     /// nil just closes the flow (the 去书架 case switches to the shelf).
     let onFinish: (Book?) -> Void
     @State private var showsFileImporter = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(model: OnboardingModel, onFinish: @escaping (Book?) -> Void) {
         self.model = model
@@ -38,8 +39,8 @@ struct OnboardingView: View {
             actions
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.elsepageBackground.ignoresSafeArea())
-        .animation(ElsepageTheme.Motion.quick, value: model.step)
+        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .animation(ElsepageMotion.interactive(reduceMotion: reduceMotion), value: model.step)
         .fileImporter(
             isPresented: $showsFileImporter,
             allowedContentTypes: [UTType.epub],
@@ -57,7 +58,7 @@ struct OnboardingView: View {
     private var header: some View {
         HStack(spacing: ElsepageTheme.Spacing.medium) {
             if model.flow.canGoBack {
-                ElsepageIconButton(systemName: "chevron.left", accessibilityLabel: "上一步") {
+                ElsepageFloatingGlassButton(systemName: "chevron.left", accessibilityLabel: "上一步") {
                     model.goBack()
                 }
             } else {
@@ -81,7 +82,7 @@ struct OnboardingView: View {
                     .frame(width: step == model.step ? 22 : 7, height: 7)
             }
         }
-        .animation(ElsepageTheme.Motion.quick, value: model.step)
+        .animation(ElsepageMotion.interactive(reduceMotion: reduceMotion), value: model.step)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("第 \(model.step.rawValue + 1) 步，共 \(OnboardingStep.allCases.count) 步")
     }
@@ -115,7 +116,31 @@ struct OnboardingView: View {
         case .configureAI:
             providerFields
         case .firstRead:
-            EmptyView()
+            if let book = model.importedBook {
+                VStack(spacing: 14) {
+                    ElsepageBookCover(
+                        image: nil,
+                        title: book.title,
+                        author: book.author,
+                        seed: book.id.hashValue,
+                        showsShadow: true,
+                        width: 148
+                    )
+                    Text(book.title)
+                        .font(.system(.callout, design: .serif, weight: .medium))
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .multilineTextAlignment(.center)
+                    if let author = book.author, !author.isEmpty {
+                        Text(author)
+                            .font(.caption)
+                            .foregroundStyle(ElsepageColor.textTertiary)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 16)
+            } else {
+                EmptyView()
+            }
         }
     }
 
@@ -175,16 +200,9 @@ struct OnboardingView: View {
                 .font(.footnote)
                 .foregroundStyle(.tertiary)
         }
-        .padding(ElsepageTheme.Spacing.large)
+        .padding(ElsepageSpacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            Color.elsepageSurface,
-            in: RoundedRectangle(cornerRadius: ElsepageTheme.Radius.large, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: ElsepageTheme.Radius.large, style: .continuous)
-                .stroke(Color.elsepageBorder)
-        }
+        .elsepageCardSurface(radius: 14)
     }
 
     @ViewBuilder private var providerFeedback: some View {

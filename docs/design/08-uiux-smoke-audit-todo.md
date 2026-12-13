@@ -76,16 +76,16 @@
 
 ## Batch P2 — 引导页 & 设置页焕新、封面性能缓存与设计系统收口
 
-- [ ] **P2-1｜重构首次引导页（瑞士极简 + 书封仪式感）**
+- [x] **P2-1｜重构首次引导页（瑞士极简 + 书封仪式感）**
   - 文件：`App/Onboarding/OnboardingView.swift`
   - 动作：返回钮换用 `ElsepageFloatingGlassButton`，表单卡统一 `14pt` 圆角 + `0.5pt` hairline，全部动画适配 `reduceMotion`，第 3 步 `firstRead` 展示刚导入书籍的精致书封预览。
-- [ ] **P2-2｜设置页信息架构降噪与暖纸画布统一**
+- [x] **P2-2｜设置页信息架构降噪与暖纸画布统一**
   - 文件：`App/Settings/SettingsView.swift`、`App/Settings/RAGManagementView.swift`、`App/Settings/ConversationIdentitySettingsView.swift`
   - 动作：将 `Embedding`、`Reranker`、`每本书的检索进度`、`路由诊断` 收敛至「高级与检索」二级页，让设置首页聚焦「AI 聊天模型 / 反思与表达 / 高级与检索 / 数据与隐私」；全设置表单统一暖纸画布（`.scrollContentBackground(.hidden)` + `ElsepageColor.canvas`）。
-- [ ] **P2-3｜书架搜索空态统一 & 几何版画封面静态缓存**
+- [x] **P2-3｜书架搜索空态统一 & 几何版画封面静态缓存**
   - 文件：`App/Library/LibraryView.swift`、`App/DesignSystem/ElsepageComponents.swift`
   - 动作：将书架搜索空态统一为极简编辑风；将 `ElsepageBookCover.editorialPrintMotif` 按 `(variant, width)` 缓存为静态 `UIImage` 图层，进一步降低滚动重绘开销。
-- [ ] **P2-4｜清理设计系统死代码**
+- [x] **P2-4｜清理设计系统死代码**
   - 文件：`App/DesignSystem/ElsepageComponents.swift`
   - 动作：移除 0 调用的废弃组件 `ElsepageRootHeader` / `HeaderGlass`，避免新旧顶栏规范混用。
 
@@ -93,4 +93,7 @@
 
 ## 变更与复评记录
 
-- *（每完成一批在此勾选并记录提交哈希、测试结果与复评分数）*
+- **Batch P0（`107a3e7`）**：完成书架底部避让 `+` 按钮、阅读器占位封面 `seed`/宽度对齐、深色模式 `Color.blue` 清除、VoiceOver 拆分「回看原文」、主标题 Dynamic Type 与 44pt 触控修复、补写胶囊聚焦限定及「想法」加载态保留标题；`swift test` 445 项全绿。
+- **Batch P1（`4eda24b`）**：完成非书架页底部 TabBar 居中对称、`看法` vs `想法` 语义去重、阅读器浮层/选区玻璃/问 AI/标注瑞士卡片与草稿下滑收键盘统一、「对话身份」预览对齐、成就 Toast 顶角避让与玻璃/Reduce Motion 升级、以及「我的」页悬浮搜索与来源书封锚点；`swift test` 445 项全绿。
+- **Batch P2（当前提交）**：完成首次引导页瑞士焕新与书封仪式感、设置页二级收拢（`高级与检索`）与全设置暖纸画布统一、书架搜索空态统一与 `EditorialCoverMotifCache` 静态纹理缓存、移除 0 调用死代码 `ElsepageRootHeader`/`HeaderGlass`，并修正 `ElsepageSplitBarHost` 初始居中约束；`swift test` 445 项全绿，`xcodebuild` Debug 构建与 iPhone 17 Pro 模拟器三页实机截图复验通过。
+- **复评预估**：**92.5 / 100**（剩余可选优化仅剩全仓历史 `ElsepageTheme` 全面迁至 `ElsepageColor`/`ElsepageSpacing` 单轨收敛与 `BrainThoughtDetailView`/`BrainQuestionDetailView` 详情顶栏是否进一步去导航栏化）。

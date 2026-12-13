@@ -22,8 +22,10 @@ struct RAGManagementView: View {
                     statusRow(status)
                 }
                 .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
             }
         }
+        .background(ElsepageColor.canvas.ignoresSafeArea())
         .navigationTitle("检索 (RAG)")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.reload() }
