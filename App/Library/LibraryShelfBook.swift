@@ -66,15 +66,12 @@ enum BookPaperGrain {
 }
 
 /// Pre-baked soft shadow sprites cached once in memory. Replaces 30+ per-frame
-/// Gaussian `.blur` passes and `.mask` offscreen passes with direct GPU texture draws.
+/// Gaussian `.blur` passes with direct GPU texture draws.
 enum BookShadowSprites {
     static let lightPool: UIImage = makePool(r: 28, g: 23, b: 16, peakAlpha: 0.22)
     static let darkPool: UIImage = makePool(r: 0, g: 0, b: 0, peakAlpha: 0.42)
-    static let lightLateralAO: UIImage = makeLateralAO(r: 28, g: 23, b: 16, peakAlpha: 0.14)
-    static let darkLateralAO: UIImage = makeLateralAO(r: 0, g: 0, b: 0, peakAlpha: 0.30)
 
     static func pool(dark: Bool) -> UIImage { dark ? darkPool : lightPool }
-    static func lateralAO(dark: Bool) -> UIImage { dark ? darkLateralAO : lightLateralAO }
 
     /// Smooth feathered elliptical floor shadow (cosine-squared falloff).
     private static func makePool(r: Double, g: Double, b: Double, peakAlpha: Double) -> UIImage {
@@ -87,35 +84,6 @@ enum BookShadowSprites {
                 let d = hypot(nx, ny)
                 let falloff: Double = d >= 1.0 ? 0.0 : pow(cos(d * .pi / 2.0), 2.4)
                 let a = falloff * peakAlpha
-                let offset = (y * w + x) * 4
-                bytes[offset] = UInt8(min(255, r * a))
-                bytes[offset + 1] = UInt8(min(255, g * a))
-                bytes[offset + 2] = UInt8(min(255, b * a))
-                bytes[offset + 3] = UInt8(min(255, 255.0 * a))
-            }
-        }
-        return BookPaperGrain.makeImage(bytes: bytes, width: w, height: h, scale: 2)
-    }
-
-    /// Horizontally decaying and vertically feathered ambient occlusion strip.
-    /// Left edge is opaque (`peakAlpha`), fading smoothly to transparent on the right.
-    private static func makeLateralAO(r: Double, g: Double, b: Double, peakAlpha: Double) -> UIImage {
-        let w = 16, h = 64
-        var bytes = [UInt8](repeating: 0, count: w * h * 4)
-        for y in 0..<h {
-            let ty = (Double(y) + 0.5) / Double(h)
-            let verticalFeather: Double
-            if ty < 0.14 {
-                verticalFeather = ty / 0.14
-            } else if ty > 0.88 {
-                verticalFeather = (1.0 - ty) / 0.12
-            } else {
-                verticalFeather = 1.0
-            }
-            for x in 0..<w {
-                let tx = (Double(x) + 0.5) / Double(w)
-                let horiz = pow(1.0 - tx, 1.8)
-                let a = horiz * verticalFeather * peakAlpha
                 let offset = (y * w + x) * 4
                 bytes[offset] = UInt8(min(255, r * a))
                 bytes[offset + 1] = UInt8(min(255, g * a))
@@ -172,19 +140,6 @@ struct LibraryShelfBook: View {
                 .offset(x: projection.coverOffset)
         }
         .frame(width: projection.layoutWidth, height: height)
-        .overlay(alignment: facesLeft ? .trailing : .leading) {
-            // Pre-feathered lateral ambient occlusion between standing spines (zero .mask pass).
-            if projection.depth > 0.32 {
-                let aoOpacity = Double(min(1, (projection.depth - 0.32) / 0.65))
-                Image(uiImage: BookShadowSprites.lateralAO(dark: colorScheme == .dark))
-                    .resizable()
-                    .scaleEffect(x: facesLeft ? -1 : 1, y: 1)
-                    .frame(width: 7, height: height)
-                    .opacity(aoOpacity)
-                    .offset(x: facesLeft ? 6 : -6)
-                    .allowsHitTesting(false)
-            }
-        }
         .background(alignment: .bottom) {
             groundShadow(projection: projection, length: min(28, height * 0.10))
         }
@@ -227,15 +182,15 @@ struct LibraryShelfBook: View {
                     .opacity(image == nil ? 0.55 : 0.30)
                     .allowsHitTesting(false)
             }
-            // Hardcover French groove (hinge valley + raised specular ridge along the left spine seam).
+            // Subtle hardcover French groove along the left spine seam.
             .overlay(alignment: .leading) {
                 LinearGradient(
                     stops: [
-                        .init(color: .black.opacity(0.30), location: 0.00),
-                        .init(color: .black.opacity(0.13), location: 0.18),
-                        .init(color: .white.opacity(0.15), location: 0.34),
-                        .init(color: .black.opacity(0.26), location: 0.56),
-                        .init(color: .white.opacity(0.15), location: 0.74),
+                        .init(color: .black.opacity(0.24), location: 0.00),
+                        .init(color: .black.opacity(0.08), location: 0.22),
+                        .init(color: .white.opacity(0.07), location: 0.36),
+                        .init(color: .black.opacity(0.20), location: 0.56),
+                        .init(color: .white.opacity(0.06), location: 0.74),
                         .init(color: .clear, location: 1.00)
                     ],
                     startPoint: .leading,
@@ -271,11 +226,11 @@ struct LibraryShelfBook: View {
             .overlay {
                 board.strokeBorder(
                     LinearGradient(
-                        colors: [.white.opacity(0.28), .black.opacity(0.20)],
+                        colors: [.white.opacity(0.14), .black.opacity(0.18)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: 0.7
+                    lineWidth: 0.6
                 )
             }
             .modifier(ZoomSource(id: book.id, namespace: namespace, active: zoomActive, cornerRadius: cornerRadius))
@@ -287,7 +242,6 @@ struct LibraryShelfBook: View {
         let base = bindingColor.map { Color(uiColor: $0) }
             ?? ElsepageBookCoverMetrics.palette(seed: seed).first
             ?? .secondary
-        let highlightLoc: CGFloat = facesLeft ? 0.68 : 0.32
 
         return corners
             .fill(base)
@@ -296,17 +250,18 @@ struct LibraryShelfBook: View {
             .overlay {
                 Image(uiImage: BookPaperGrain.tile)
                     .resizable(resizingMode: .tile)
-                    .opacity(0.50)
+                    .opacity(0.45)
                     .allowsHitTesting(false)
             }
-            // Cylindrical spine curvature lighting across the width.
+            // Consistent single-source upper-left directional lighting across all spines
+            // (never mirrored around the center book, avoiding perspective-breaking white bands).
             .overlay {
                 LinearGradient(
                     stops: [
-                        .init(color: .black.opacity(facesLeft ? 0.34 : 0.22), location: 0.00),
-                        .init(color: .white.opacity(facesLeft ? 0.08 : 0.18), location: highlightLoc),
-                        .init(color: .black.opacity(0.08), location: 0.55),
-                        .init(color: .black.opacity(facesLeft ? 0.24 : 0.38), location: 1.00)
+                        .init(color: .black.opacity(0.18), location: 0.00),
+                        .init(color: .white.opacity(0.06), location: 0.28),
+                        .init(color: .black.opacity(0.08), location: 0.62),
+                        .init(color: .black.opacity(0.30), location: 1.00)
                     ],
                     startPoint: .leading,
                     endPoint: .trailing
@@ -316,9 +271,9 @@ struct LibraryShelfBook: View {
             .overlay {
                 LinearGradient(
                     stops: [
-                        .init(color: .white.opacity(0.14), location: 0.00),
-                        .init(color: .clear, location: 0.16),
-                        .init(color: .clear, location: 0.78),
+                        .init(color: .white.opacity(0.09), location: 0.00),
+                        .init(color: .clear, location: 0.14),
+                        .init(color: .clear, location: 0.80),
                         .init(color: .black.opacity(0.24), location: 1.00)
                     ],
                     startPoint: .top,
@@ -331,12 +286,12 @@ struct LibraryShelfBook: View {
                 if width >= 11 {
                     VStack(spacing: 14) {
                         Rectangle()
-                            .fill(Color(red: 0.94, green: 0.91, blue: 0.85).opacity(0.24 * Double(depth)))
-                            .frame(height: 1.5)
+                            .fill(Color(red: 0.94, green: 0.91, blue: 0.85).opacity(0.18 * Double(depth)))
+                            .frame(height: 1.2)
                             .padding(.horizontal, 2)
                         Rectangle()
-                            .fill(Color.white.opacity(0.16 * Double(depth)))
-                            .frame(height: 0.75)
+                            .fill(Color.white.opacity(0.12 * Double(depth)))
+                            .frame(height: 0.65)
                             .padding(.horizontal, 3)
                     }
                     .padding(.top, 2)
@@ -346,12 +301,12 @@ struct LibraryShelfBook: View {
                 if width >= 11 {
                     VStack(spacing: 14) {
                         Rectangle()
-                            .fill(Color.white.opacity(0.14 * Double(depth)))
-                            .frame(height: 0.75)
+                            .fill(Color.white.opacity(0.10 * Double(depth)))
+                            .frame(height: 0.65)
                             .padding(.horizontal, 3)
                         Rectangle()
-                            .fill(Color.black.opacity(0.26 * Double(depth)))
-                            .frame(height: 1.5)
+                            .fill(Color.black.opacity(0.24 * Double(depth)))
+                            .frame(height: 1.2)
                             .padding(.horizontal, 2)
                     }
                     .padding(.bottom, 2)
@@ -370,7 +325,7 @@ struct LibraryShelfBook: View {
             }
             .clipShape(corners)
             .overlay {
-                corners.strokeBorder(.white.opacity(facesLeft ? 0.14 : 0.24), lineWidth: 0.5)
+                corners.strokeBorder(Color.black.opacity(0.16), lineWidth: 0.5)
             }
     }
 
