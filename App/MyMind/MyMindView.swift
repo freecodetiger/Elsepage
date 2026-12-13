@@ -232,7 +232,7 @@ struct MyMindView: View {
     private var masthead: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("我的")
-                .font(.system(size: 28, weight: .medium, design: .serif))
+                .font(.system(.title, design: .serif, weight: .medium))
                 .tracking(0.8)
                 .foregroundStyle(ElsepageColor.textPrimary)
                 .accessibilityAddTraits(.isHeader)
@@ -1284,38 +1284,42 @@ private struct BrainEvidenceSection: View {
         let key = brainEvidenceKey(row.source)
         if let context = contexts[key] {
             VStack(alignment: .leading, spacing: 8) {
-                Text(context.reflectionText)
-                    .font(.system(.subheadline, design: .serif))
-                    .lineSpacing(4)
-                    .foregroundStyle(ElsepageColor.textPrimary)
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    if let book = context.book {
-                        Text("《\(book.title)》")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(ElsepageColor.textSecondary)
-                    }
-                    Text(brainRelationLabel(row.relation))
-                        .font(.caption)
-                        .foregroundStyle(ElsepageColor.textTertiary)
-                    Spacer(minLength: 4)
-                    if let book = context.book, let locator = context.locator {
-                        Button {
-                            openSource(book, locator)
-                        } label: {
-                            HStack(spacing: 3) {
-                                Text("回看原文")
-                                    .font(.caption.weight(.medium))
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 9, weight: .semibold))
-                            }
-                            .foregroundStyle(ElsepageColor.accent)
-                            .frame(minHeight: ElsepageSpacing.touchTarget)
-                            .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(context.reflectionText)
+                        .font(.system(.subheadline, design: .serif))
+                        .lineSpacing(4)
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        if let book = context.book {
+                            Text("《\(book.title)》")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(ElsepageColor.textSecondary)
                         }
-                        .buttonStyle(.plain)
+                        Text(brainRelationLabel(row.relation))
+                            .font(.caption)
+                            .foregroundStyle(ElsepageColor.textTertiary)
                     }
+                }
+                .accessibilityElement(children: .combine)
+
+                if let book = context.book, let locator = context.locator {
+                    Button {
+                        openSource(book, locator)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("回看原文")
+                                .font(.caption.weight(.medium))
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(ElsepageColor.accent)
+                        .frame(minHeight: ElsepageSpacing.touchTarget, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("回到《\(book.title)》原文位置")
                 }
             }
             .padding(.leading, 12)
@@ -1328,7 +1332,6 @@ private struct BrainEvidenceSection: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .elsepageCardSurface(radius: 12)
-            .accessibilityElement(children: .combine)
         } else if case .reflection = row.source {
             // Soft-dangling: the reflection was deleted; show nothing for it.
             EmptyView()

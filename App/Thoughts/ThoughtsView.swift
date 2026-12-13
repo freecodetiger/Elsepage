@@ -141,39 +141,38 @@ struct ThoughtsView: View {
 
     @ViewBuilder
     private var contentBody: some View {
-        if model.isLoading && model.entries.isEmpty {
-            ProgressView("正在整理你的记录…")
-                .tint(ElsepageColor.accent)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    masthead
-                        .padding(.bottom, 22)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                masthead
+                    .padding(.bottom, 22)
 
-                    if model.entries.isEmpty {
-                        emptyRecords
-                    } else if visibleEntries.isEmpty {
-                        searchEmptyState
-                    } else if grouping == .timeline {
-                        timelineSections
-                    } else {
-                        bookSections
-                    }
+                if model.isLoading && model.entries.isEmpty {
+                    ProgressView("正在整理你的记录…")
+                        .tint(ElsepageColor.accent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 110)
+                } else if model.entries.isEmpty {
+                    emptyRecords
+                } else if visibleEntries.isEmpty {
+                    searchEmptyState
+                } else if grouping == .timeline {
+                    timelineSections
+                } else {
+                    bookSections
                 }
-                .padding(.horizontal, ElsepageSpacing.page)
-                .padding(.top, 66)
-                .padding(.bottom, 32)
             }
-            .refreshable { await model.reload() }
+            .padding(.horizontal, ElsepageSpacing.page)
+            .padding(.top, 66)
+            .padding(.bottom, 32)
         }
+        .refreshable { await model.reload() }
     }
 
     private var masthead: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("想法")
-                    .font(.system(size: 28, weight: .medium, design: .serif))
+                    .font(.system(.title, design: .serif, weight: .medium))
                     .tracking(0.8)
                     .foregroundStyle(ElsepageColor.textPrimary)
                     .accessibilityAddTraits(.isHeader)

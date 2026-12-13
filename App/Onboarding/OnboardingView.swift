@@ -207,6 +207,8 @@ struct OnboardingView: View {
                 .buttonStyle(.plain)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .frame(minHeight: ElsepageSpacing.touchTarget)
+                .contentShape(Rectangle())
         }
         .padding(.horizontal, ElsepageTheme.Spacing.page)
         .padding(.top, ElsepageTheme.Spacing.small)

@@ -293,7 +293,7 @@ struct LibraryView: View {
             }
         }
         .padding(.top, min(84, max(66, height * 0.09)))
-        .padding(.bottom, 148)
+        .padding(.bottom, 184)
         .frame(maxWidth: .infinity)
     }
 
@@ -360,8 +360,8 @@ struct LibraryView: View {
             .buttonStyle(.plain)
             .accessibilityHidden(true)
 
-            if let pendingBook, pendingBook.id == book.id || pendingBook.id == model.currentBook?.id {
-                pendingReflectionCapsule(for: pendingBook, matchesFocus: pendingBook.id == book.id)
+            if let pendingBook, pendingBook.id == book.id {
+                pendingReflectionCapsule(for: pendingBook, matchesFocus: true)
                     .padding(.top, 10)
             }
         }
@@ -385,7 +385,7 @@ struct LibraryView: View {
             }
             .foregroundStyle(ElsepageColor.accent)
             .padding(.horizontal, 14)
-            .frame(minHeight: 40)
+            .frame(minHeight: ElsepageSpacing.touchTarget)
             .background(ElsepageColor.accentSoft, in: Capsule())
             .overlay {
                 Capsule()

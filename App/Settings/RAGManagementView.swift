@@ -88,7 +88,7 @@ struct RAGManagementView: View {
     @ViewBuilder private func badge(_ state: BookIndexState) -> some View {
         let (text, color): (String, Color) = switch state {
         case .pending: ("等待中", Color.secondary)
-        case .extracting: ("提取中", Color.blue)
+        case .extracting: ("提取中", ElsepageColor.accent)
         case .lexicalReady: ("词法就绪", Color.elsepageWarning)
         case .embedding: ("语义索引中", Color.elsepageInteractive)
         case .ready: ("就绪", Color.elsepageSuccess)
