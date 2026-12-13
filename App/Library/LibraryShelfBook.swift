@@ -315,7 +315,7 @@ struct LibraryShelfBook: View {
             // Quieter, refined spine title so flanking volumes read as calm cloth & color first.
             .overlay {
                 Text(book.title)
-                    .font(.system(size: 10.5, weight: .medium, design: .serif))
+                    .font(.system(size: 10.5, weight: .regular, design: .default))
                     .tracking(0.8)
                     .foregroundStyle(Color(white: 0.96).opacity(0.78))
                     .lineLimit(1)

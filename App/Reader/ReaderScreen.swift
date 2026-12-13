@@ -597,7 +597,7 @@ private struct ReaderAnnotationsSheet: View {
                             .foregroundStyle(ElsepageColor.textTertiary)
                             .accessibilityHidden(true)
                         Text("还没有标注")
-                            .font(.system(.callout, design: .serif, weight: .medium))
+                            .font(ElsepageFont.cjkCardLead)
                             .foregroundStyle(ElsepageColor.textSecondary)
                         Text("选中文字即可添加高亮或批注")
                             .font(.footnote)
@@ -611,8 +611,8 @@ private struct ReaderAnnotationsSheet: View {
                                 Button { onSelect(annotation) } label: {
                                     VStack(alignment: .leading, spacing: 8) {
                                         Text(annotation.locator.textHighlight ?? "原文位置")
-                                            .font(.system(.subheadline, design: .serif))
-                                            .lineSpacing(4)
+                                            .font(ElsepageFont.cjkBody)
+                                            .lineSpacing(ElsepageCJK.bodyLineSpacing)
                                             .foregroundStyle(ElsepageColor.textPrimary)
                                             .multilineTextAlignment(.leading)
                                             .lineLimit(3)

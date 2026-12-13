@@ -303,14 +303,14 @@ struct MyMindView: View {
     private var masthead: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("我的")
-                .font(.system(.title, design: .serif, weight: .medium))
-                .tracking(0.8)
+                .font(ElsepageFont.cjkPageTitle)
+                .tracking(0.5)
                 .foregroundStyle(ElsepageColor.textPrimary)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if totalActiveCount > 0 {
                 Text(String(format: "%02d", totalActiveCount))
-                    .font(.footnote.weight(.medium).monospacedDigit())
+                    .font(.footnote.weight(.regular).monospacedDigit())
                     .foregroundStyle(ElsepageColor.textTertiary)
                     .accessibilityLabel("共 \(totalActiveCount) 条沉淀")
             }
@@ -396,7 +396,7 @@ struct MyMindView: View {
         } else if filteredThoughts.isEmpty {
             searchEmptyState
         } else {
-            VStack(spacing: 12) {
+            VStack(spacing: ElsepageCJK.cardSpacing) {
                 ForEach(filteredThoughts, id: \.id) { thought in
                     MindThoughtCard(thought: thought) {
                         Haptics.cardExpanded()
@@ -419,7 +419,7 @@ struct MyMindView: View {
         } else if filteredQuestions.isEmpty {
             searchEmptyState
         } else {
-            VStack(spacing: 12) {
+            VStack(spacing: ElsepageCJK.cardSpacing) {
                 ForEach(filteredQuestions, id: \.id) { question in
                     MindQuestionCard(question: question) {
                         Haptics.cardExpanded()
@@ -444,7 +444,7 @@ struct MyMindView: View {
         } else {
             VStack(alignment: .leading, spacing: 20) {
                 if !filteredActiveMemories.isEmpty {
-                    VStack(spacing: 12) {
+                    VStack(spacing: ElsepageCJK.cardSpacing) {
                         ForEach(filteredActiveMemories, id: \.id) { memory in
                             row(for: memory)
                         }
@@ -513,8 +513,7 @@ struct MyMindView: View {
                 .foregroundStyle(ElsepageColor.textTertiary)
                 .accessibilityHidden(true)
             Text(title)
-                .font(.system(.callout, design: .serif, weight: .medium))
-                .tracking(0.5)
+                .font(ElsepageFont.cjkCardLead)
                 .foregroundStyle(ElsepageColor.textSecondary)
             Text(hint)
                 .font(.footnote)
@@ -561,9 +560,10 @@ struct MyMindView: View {
                                 .multilineTextAlignment(.center)
                                 .lineLimit(2)
                             if let unlockedAt {
-                                Text(ElsepageDateFormat.shortDate(unlockedAt))
+                                Text(ElsepageDateFormat.compactMonthDay(unlockedAt))
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(ElsepageColor.textTertiary)
+                                    .accessibilityLabel(ElsepageDateFormat.shortDate(unlockedAt))
                             }
                         }
                         .padding(.vertical, 20)
@@ -734,49 +734,42 @@ private struct MindThoughtCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 6) {
                     Circle()
                         .fill(stageDotColor)
-                        .frame(width: 6, height: 6)
+                        .frame(width: 5.5, height: 5.5)
                         .accessibilityHidden(true)
                     Text(brainStageLabel(thought.stage))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(ElsepageColor.textSecondary)
+                        .font(ElsepageFont.cjkMeta)
+                        .foregroundStyle(ElsepageColor.textTertiary)
                     Spacer(minLength: 8)
-                    Text(ElsepageDateFormat.shortDate(thought.updatedAt))
-                        .font(.caption.monospacedDigit())
+                    Text(ElsepageDateFormat.compactMonthDay(thought.updatedAt))
+                        .font(ElsepageFont.cjkMeta.monospacedDigit())
                         .foregroundStyle(ElsepageColor.textTertiary)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(ElsepageColor.textTertiary.opacity(0.65))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(ElsepageColor.textTertiary.opacity(0.6))
                         .accessibilityHidden(true)
                 }
 
+                // Single-layer CJK card: statement opens cleanly in detail so
+                // multiple Hanzi tiers never compete inside one list tile.
                 Text(thought.title)
-                    .font(.system(.callout, design: .serif, weight: .medium))
-                    .tracking(0.2)
-                    .lineSpacing(4)
+                    .font(ElsepageFont.cjkCardLead)
+                    .lineSpacing(ElsepageCJK.leadLineSpacing)
                     .foregroundStyle(ElsepageColor.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-
-                if !thought.statement.isEmpty {
-                    Text(thought.statement)
-                        .font(.subheadline)
-                        .lineSpacing(4)
-                        .foregroundStyle(ElsepageColor.textSecondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
             }
-            .padding(16)
+            .padding(ElsepageCJK.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .elsepageCardSurface(radius: 14)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(brainStageLabel(thought.stage))，\(thought.title)，\(ElsepageDateFormat.shortDate(thought.updatedAt))")
         .accessibilityHint("打开看法详情")
     }
 }
@@ -791,26 +784,25 @@ private struct MindQuestionCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text(question.question)
-                    .font(.system(.callout, design: .serif, weight: .medium))
-                    .tracking(0.2)
-                    .lineSpacing(5)
+                    .font(ElsepageFont.cjkCardLead)
+                    .lineSpacing(ElsepageCJK.leadLineSpacing)
                     .foregroundStyle(ElsepageColor.textPrimary)
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
 
                 HStack(alignment: .center, spacing: 6) {
                     Text(brainStateLabel(question.state))
-                        .font(.caption.weight(.medium))
+                        .font(ElsepageFont.cjkMeta)
                         .foregroundStyle(isOpenInquiry ? ElsepageColor.accent : ElsepageColor.textTertiary)
                     Spacer(minLength: 8)
-                    Text(ElsepageDateFormat.shortDate(question.updatedAt))
-                        .font(.caption.monospacedDigit())
+                    Text(ElsepageDateFormat.compactMonthDay(question.updatedAt))
+                        .font(ElsepageFont.cjkMeta.monospacedDigit())
                         .foregroundStyle(ElsepageColor.textTertiary)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(ElsepageColor.textTertiary.opacity(0.65))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(ElsepageColor.textTertiary.opacity(0.6))
                         .accessibilityHidden(true)
                 }
             }
@@ -821,13 +813,14 @@ private struct MindQuestionCard: View {
                     .frame(width: 2.5)
                     .padding(.vertical, 2)
             }
-            .padding(16)
+            .padding(ElsepageCJK.cardPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .elsepageCardSurface(radius: 14)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(question.question)，\(brainStateLabel(question.state))，\(ElsepageDateFormat.shortDate(question.updatedAt))")
         .accessibilityHint("打开问题详情")
     }
 }
@@ -864,10 +857,10 @@ private struct MemoryRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Button(action: onToggleEvidence) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     Text(memory.content)
-                        .font(.subheadline)
-                        .lineSpacing(5)
+                        .font(ElsepageFont.cjkCardLead)
+                        .lineSpacing(ElsepageCJK.leadLineSpacing)
                         .strikethrough(isRetired, color: ElsepageColor.textTertiary)
                         .foregroundStyle(isRetired ? ElsepageColor.textSecondary : ElsepageColor.textPrimary)
                         .lineLimit(isExpanded ? nil : 4)
@@ -877,26 +870,26 @@ private struct MemoryRow: View {
                     HStack(alignment: .center, spacing: 8) {
                         if memory.state == .needsReview {
                             Text("待确认")
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption2.weight(.medium))
                                 .foregroundStyle(ElsepageColor.accent)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2.5)
                                 .background(ElsepageColor.accentSoft, in: Capsule())
                         }
                         Text(originShortLabel)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(ElsepageColor.textSecondary)
+                            .font(ElsepageFont.cjkMeta)
+                            .foregroundStyle(ElsepageColor.textTertiary)
 
                         confidenceDots
 
                         Spacer(minLength: 6)
 
-                        Text(ElsepageDateFormat.shortDate(memory.updatedAt))
-                            .font(.caption.monospacedDigit())
+                        Text(ElsepageDateFormat.compactMonthDay(memory.updatedAt))
+                            .font(ElsepageFont.cjkMeta.monospacedDigit())
                             .foregroundStyle(ElsepageColor.textTertiary)
 
                         Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(ElsepageColor.textTertiary)
                             .accessibilityHidden(true)
                     }
@@ -920,7 +913,7 @@ private struct MemoryRow: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(16)
+        .padding(ElsepageCJK.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .elsepageCardSurface(radius: 14)
     }
@@ -1006,8 +999,8 @@ private struct MemoryRow: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(evidence.reflectionText)
-                        .font(.system(.subheadline, design: .serif))
-                        .lineSpacing(4)
+                        .font(ElsepageFont.cjkBody)
+                        .lineSpacing(ElsepageCJK.bodyLineSpacing)
                         .foregroundStyle(ElsepageColor.textSecondary)
                         .lineLimit(4)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1119,14 +1112,15 @@ private struct BrainThoughtDetailView: View {
                             .padding(.vertical, 3)
                             .background(ElsepageColor.accentSoft, in: Capsule())
                             .foregroundStyle(ElsepageColor.accent)
-                        Text(ElsepageDateFormat.yearMonthDay(thought.updatedAt))
+                        Text(ElsepageDateFormat.compactFullDate(thought.updatedAt))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(ElsepageColor.textTertiary)
+                            .accessibilityLabel(ElsepageDateFormat.yearMonthDay(thought.updatedAt))
                     }
 
                     Text(thought.statement)
-                        .font(.system(.body, design: .serif))
-                        .lineSpacing(6)
+                        .font(.body)
+                        .lineSpacing(ElsepageCJK.leadLineSpacing)
                         .foregroundStyle(ElsepageColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
@@ -1238,14 +1232,15 @@ private struct BrainRevisionSection: View {
 
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(revision.content)
-                                    .font(.subheadline)
-                                    .lineSpacing(4)
+                                    .font(ElsepageFont.cjkBody)
+                                    .lineSpacing(ElsepageCJK.bodyLineSpacing)
                                     .foregroundStyle(ElsepageColor.textSecondary)
                                     .lineLimit(3)
                                     .fixedSize(horizontal: false, vertical: true)
-                                Text(ElsepageDateFormat.yearMonth(revision.createdAt))
+                                Text(ElsepageDateFormat.compactYearMonth(revision.createdAt))
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(ElsepageColor.textTertiary)
+                                    .accessibilityLabel(ElsepageDateFormat.yearMonth(revision.createdAt))
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1292,14 +1287,15 @@ private struct BrainQuestionDetailView: View {
                             .padding(.vertical, 3)
                             .background(ElsepageColor.accentSoft, in: Capsule())
                             .foregroundStyle(ElsepageColor.accent)
-                        Text(ElsepageDateFormat.yearMonthDay(question.updatedAt))
+                        Text(ElsepageDateFormat.compactFullDate(question.updatedAt))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(ElsepageColor.textTertiary)
+                            .accessibilityLabel(ElsepageDateFormat.yearMonthDay(question.updatedAt))
                     }
 
                     Text(question.question)
-                        .font(.system(.title3, design: .serif, weight: .medium))
-                        .lineSpacing(6)
+                        .font(.system(.title3, design: .default, weight: .regular))
+                        .lineSpacing(ElsepageCJK.leadLineSpacing)
                         .foregroundStyle(ElsepageColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
@@ -1428,8 +1424,8 @@ private struct BrainEvidenceSection: View {
                 VStack(alignment: .leading, spacing: 6) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(context.reflectionText)
-                            .font(.system(.subheadline, design: .serif))
-                            .lineSpacing(4)
+                            .font(ElsepageFont.cjkBody)
+                            .lineSpacing(ElsepageCJK.bodyLineSpacing)
                             .foregroundStyle(ElsepageColor.textPrimary)
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1631,8 +1627,8 @@ private struct BrainDiscussionSheet: View {
                             .tracking(0.8)
                             .foregroundStyle(ElsepageColor.textTertiary)
                         Text(BrainContextProvider.titleText(of: item))
-                            .font(.system(.callout, design: .serif, weight: .medium))
-                            .lineSpacing(4)
+                            .font(ElsepageFont.cjkCardLead)
+                            .lineSpacing(ElsepageCJK.leadLineSpacing)
                             .foregroundStyle(ElsepageColor.textPrimary)
                             .padding(.leading, 12)
                             .overlay(alignment: .leading) {

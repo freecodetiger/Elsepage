@@ -206,6 +206,9 @@ final class AccessibilitySupportTests: XCTestCase {
         XCTAssertEqual(ElsepageDateFormat.shortDate(date), "9月14日")
         XCTAssertEqual(ElsepageDateFormat.dateTime(date), "9月14日 23:10")
         XCTAssertEqual(ElsepageDateFormat.yearMonthDay(date), "2026年9月14日")
+        XCTAssertEqual(ElsepageDateFormat.compactYearMonth(date), "2026 · 09")
+        XCTAssertEqual(ElsepageDateFormat.compactMonthDay(date), "09.14")
+        XCTAssertEqual(ElsepageDateFormat.compactFullDate(date), "2026.09.14")
         XCTAssertFalse(ElsepageDateFormat.monthTitle(date).contains("September"))
         XCTAssertFalse(ElsepageDateFormat.monthTitle(date).contains("Sep"))
     }

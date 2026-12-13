@@ -1307,7 +1307,7 @@ struct SessionReflectionSheet: View {
                 highlightAnchorCard(quotes: anchorQuotes)
             } else {
                 Text(durationLine)
-                    .font(.system(.title3, design: .serif, weight: .semibold))
+                    .font(.system(.title3, design: .default, weight: .regular))
                     .foregroundStyle(ElsepageColor.textPrimary)
             }
 
@@ -1338,7 +1338,8 @@ struct SessionReflectionSheet: View {
             }
             if let firstQuote = anchorQuotes.first {
                 Text("「\(firstQuote)」")
-                    .font(.system(.footnote, design: .serif))
+                    .font(.footnote)
+                    .lineSpacing(ElsepageCJK.bodyLineSpacing)
                     .foregroundStyle(ElsepageColor.textSecondary)
                     .lineLimit(2)
                     .padding(.leading, 10)
@@ -1386,7 +1387,8 @@ struct SessionReflectionSheet: View {
             }
 
             Text("「\(quote)」")
-                .font(.system(.subheadline, design: .serif))
+                .font(ElsepageFont.cjkBody)
+                .lineSpacing(ElsepageCJK.bodyLineSpacing)
                 .foregroundStyle(ElsepageColor.textPrimary)
                 .lineSpacing(5)
                 .lineLimit(4)

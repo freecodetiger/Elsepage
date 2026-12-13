@@ -127,7 +127,7 @@ struct OnboardingView: View {
                         width: 148
                     )
                     Text(book.title)
-                        .font(.system(.callout, design: .serif, weight: .medium))
+                        .font(ElsepageFont.cjkCardLead)
                         .foregroundStyle(ElsepageColor.textPrimary)
                         .multilineTextAlignment(.center)
                     if let author = book.author, !author.isEmpty {
@@ -322,7 +322,8 @@ struct OnboardingView: View {
     private func stepHeading(title: String, caption: String) -> some View {
         VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.medium) {
             Text(title)
-                .font(.system(.title, design: .serif, weight: .semibold))
+                .font(ElsepageFont.cjkPageTitle)
+                .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
             Text(caption)
                 .font(.body)

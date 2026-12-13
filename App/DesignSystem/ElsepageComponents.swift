@@ -165,7 +165,7 @@ struct ElsepageBookCover: View {
     /// multi-book string). The label is reserved for the generated placeholder.
     private var titleFont: Font {
         let size = min(16.5, max(11.5, width * 0.105))
-        return .system(size: size, weight: .medium, design: .serif)
+        return .system(size: size, weight: .regular, design: .default)
     }
 
     private var label: some View {

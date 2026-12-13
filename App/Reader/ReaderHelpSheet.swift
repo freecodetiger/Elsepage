@@ -120,7 +120,7 @@ struct ReaderHelpSheet: View {
         HStack(spacing: ElsepageTheme.Spacing.small) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("问 AI")
-                    .font(.system(.headline, design: .serif))
+                    .font(.headline.weight(.medium))
                 if let chapter = model.chapterTitle {
                     Text(chapter)
                         .font(.caption)
@@ -152,8 +152,8 @@ struct ReaderHelpSheet: View {
                 .tracking(0.6)
                 .foregroundStyle(ElsepageColor.textTertiary)
             Text(model.selectedText)
-                .font(.system(.subheadline, design: .serif))
-                .lineSpacing(4)
+                .font(ElsepageFont.cjkBody)
+                .lineSpacing(ElsepageCJK.bodyLineSpacing)
                 .foregroundStyle(ElsepageColor.textPrimary)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)

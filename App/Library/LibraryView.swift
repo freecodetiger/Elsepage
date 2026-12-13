@@ -337,8 +337,8 @@ struct LibraryView: View {
             } label: {
                 VStack(spacing: 12) {
                     Text(book.title)
-                        .font(.system(.title3, design: .serif, weight: .medium))
-                        .tracking(1.0)
+                        .font(.system(.title3, design: .default, weight: .regular))
+                        .tracking(0.6)
                         .foregroundStyle(ElsepageColor.textPrimary)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)

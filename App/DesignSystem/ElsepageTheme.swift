@@ -22,11 +22,11 @@ enum ElsepageTheme {
     }
 
     enum Typography {
-        static let emptyStateTitle = Font.system(.title2, design: .serif, weight: .semibold)
+        static let emptyStateTitle = Font.system(.title2, design: .default, weight: .regular)
         // Generated covers are 120pt wide; 22pt serif broke "Foundation" into
         // "Foundati / on". 17pt keeps the placeholder readable without
         // competing with the real title below the cover.
-        static let bookTitle = Font.system(.headline, design: .serif, weight: .semibold)
+        static let bookTitle = Font.system(.headline, design: .default, weight: .medium)
         static let itemTitle = Font.subheadline.weight(.semibold)
         static let metadata = Font.caption
     }

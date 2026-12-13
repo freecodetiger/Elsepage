@@ -24,4 +24,30 @@ public enum ElsepageDateFormat {
     public static func yearMonth(_ date: Date) -> String {
         date.formatted(Date.FormatStyle().year().month(.wide).locale(zhHans))
     }
+
+    // MARK: - Compact Swiss numeric formats (low-Hanzi-density visual chrome;
+    // pair with the Chinese formatters above for VoiceOver accessibility labels).
+
+    /// "2026 · 12" for month section dividers without repeating 年 / 月.
+    public static func compactYearMonth(_ date: Date) -> String {
+        let components = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: date)
+        guard let year = components.year, let month = components.month else { return monthTitle(date) }
+        return String(format: "%04d · %02d", year, month)
+    }
+
+    /// "12.14" for card-level metadata without repeating 月 / 日.
+    public static func compactMonthDay(_ date: Date) -> String {
+        let components = Calendar(identifier: .gregorian).dateComponents([.month, .day], from: date)
+        guard let month = components.month, let day = components.day else { return shortDate(date) }
+        return String(format: "%02d.%02d", month, day)
+    }
+
+    /// "2026.12.14" for detail view headers.
+    public static func compactFullDate(_ date: Date) -> String {
+        let components = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        guard let year = components.year, let month = components.month, let day = components.day else {
+            return yearMonthDay(date)
+        }
+        return String(format: "%04d.%02d.%02d", year, month, day)
+    }
 }

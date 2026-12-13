@@ -94,16 +94,18 @@ public enum ElsepagePalette {
         dark: PaletteRGB(red: 0.203921569, green: 0.203921569, blue: 0.203921569)
     )
 
-    /// Primary reading and UI text.
+    /// Primary reading and UI text (Light: warm sumi charcoal #242320 to reduce
+    /// stark black glare on CJK glyphs; Dark: 89% pure monochrome #E4E4E4 to
+    /// suppress OLED Hanzi halation).
     public static let contentPrimary = ThemePair(
-        light: PaletteRGB(red: 0.078431373, green: 0.078431373, blue: 0.074509804),
-        dark: PaletteRGB(red: 0.956862745, green: 0.956862745, blue: 0.956862745)
+        light: PaletteRGB(red: 0.141176471, green: 0.137254902, blue: 0.125490196),
+        dark: PaletteRGB(red: 0.894117647, green: 0.894117647, blue: 0.894117647)
     )
 
     /// Secondary text and metadata.
     public static let contentSecondary = ThemePair(
-        light: PaletteRGB(red: 0.364705882, green: 0.356862745, blue: 0.333333333),
-        dark: PaletteRGB(red: 0.650980392, green: 0.650980392, blue: 0.650980392)
+        light: PaletteRGB(red: 0.368627451, green: 0.360784314, blue: 0.337254902),
+        dark: PaletteRGB(red: 0.619607843, green: 0.619607843, blue: 0.619607843)
     )
 
     /// Tertiary text and placeholders (AA >= 4.5:1 on background, surface, and sepia).
