@@ -1070,20 +1070,23 @@ struct SessionReflectionSheet: View {
     let onSaved: @MainActor (Reflection) -> Void
     var openCitation: ((AgentResponseEvidence) -> Void)?
     @State private var confirmsDiscard = false
+    @State private var activeHighlightIndex = 0
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if model.reflection == nil {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.large) {
+                        VStack(alignment: .leading, spacing: ElsepageSpacing.lg) {
                             header
                             editor
                         }
-                        .padding(ElsepageTheme.Spacing.pageInset)
+                        .padding(ElsepageSpacing.page)
                     }
-                    .background(Color.elsepageBackground)
-                    Divider()
+                    .background(ElsepageColor.canvas)
+                    Rectangle()
+                        .fill(ElsepageColor.border)
+                        .frame(height: ElsepageBorder.hairline)
                     VoiceReflectionControls(
                         editableText: Binding(
                             get: { model.text },
@@ -1104,14 +1107,14 @@ struct SessionReflectionSheet: View {
                         onVoiceTranscript: { model.markVoiceTranscript() },
                         onRecordingStateChange: { model.setVoiceRecording($0) }
                     )
-                    .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
-                    .padding(.vertical, ElsepageTheme.Spacing.medium)
-                    .background(Color.elsepageBackground)
+                    .padding(.horizontal, ElsepageSpacing.page)
+                    .padding(.vertical, ElsepageSpacing.md)
+                    .background(ElsepageColor.surface)
                     .transition(.moment(reduceMotion))
                 } else if let conversation = model.conversation {
                     ReflectionConversationView(
                         model: conversation,
-                        header: AnyView(header),
+                        header: AnyView(savedSessionBanner),
                         openCitation: openCitation,
                         contextualStrings: speechContextualStrings(for: model.book),
                         onConversationDeleted: { dismiss() }
@@ -1155,7 +1158,8 @@ struct SessionReflectionSheet: View {
                         }
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.elsepageInteractive)
+                    .tint(ElsepageColor.accent)
+                    .foregroundStyle(ElsepageColor.onAccent)
                     .disabled(!model.canSubmit)
                 } }
             }
@@ -1188,112 +1192,250 @@ struct SessionReflectionSheet: View {
     }
 
     private var editor: some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.small) {
-            if model.optimizedText != nil {
-                optimizationToggle
-            }
-            if model.isOptimizing {
-                HStack(spacing: ElsepageTheme.Spacing.small) {
-                    ProgressView().controlSize(.small)
-                    Text("正在优化你的表达…").font(.footnote).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            // Swiss draft card header: identity + raw/polished toggle
+            HStack(spacing: ElsepageSpacing.sm) {
+                Text(model.showingOptimized ? "AI 优化版" : "我的原话")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(model.showingOptimized ? ElsepageColor.accent : ElsepageColor.textPrimary)
+                Spacer(minLength: 0)
+                if model.isOptimizing {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("正在优化表达…")
+                            .font(.caption)
+                            .foregroundStyle(ElsepageColor.textSecondary)
+                    }
+                } else if model.optimizedText != nil {
+                    Button(model.showingOptimized ? "查看我的原话" : "查看 AI 优化版") {
+                        if model.showingOptimized { model.showRaw() } else { model.showOptimized() }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ElsepageColor.accent)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 32)
+                    .accessibilityLabel("切换原话与优化版")
+                } else {
+                    Text("仅保存在本机")
+                        .font(.caption)
+                        .foregroundStyle(ElsepageColor.textTertiary)
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+
             ReflectionTextEditor(
                 text: $model.text,
                 placeholder: "写下一点此刻真正留下来的东西…",
-                minimumHeight: 140
+                minimumHeight: 152
             )
-                .padding(ElsepageTheme.Spacing.medium)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: ElsepageTheme.Radius.small, style: .continuous))
-                .accessibilityLabel("本次阅读感想")
-            Text("这是你的原始想法，会先保存在本机，再决定是否邀请回应。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            if !model.canSubmit {
-                Text(model.isVoiceRecording ? "结束录音后即可保存。" : "写一点内容即可保存。")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(Color.elsepageTextTertiary)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
+            .accessibilityLabel("本次阅读感想")
+
+            Rectangle()
+                .fill(ElsepageColor.border.opacity(0.75))
+                .frame(height: ElsepageBorder.hairline)
+                .padding(.horizontal, 14)
+
+            HStack(spacing: ElsepageSpacing.sm) {
+                Text(draftFooterHint)
+                    .font(.caption)
+                    .foregroundStyle(ElsepageColor.textTertiary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                let count = model.text.trimmingCharacters(in: .whitespacesAndNewlines).count
+                if count > 0 {
+                    Text("\(count) 字")
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(ElsepageColor.textSecondary)
+                }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
-    }
-
-    /// 原话 ↔ 优化版切换。优化始终忠实原意(PRD P2),原话一键可回。
-    private var optimizationToggle: some View {
-        // A11Y-01: the badge and the switch button stack when large type no
-        // longer fits on one line.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: ElsepageTheme.Spacing.small) { toggleContent }
-            VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.xSmall) { toggleContent }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("切换原话与优化版")
-    }
-
-    @ViewBuilder private var toggleContent: some View {
-        Label(
-            model.showingOptimized ? "AI 优化版" : "我的原话",
-            systemImage: model.showingOptimized ? "wand.and.stars" : "text.quote"
+        .elsepageCardSurface(
+            radius: ElsepageRadius.card,
+            fill: ElsepageColor.surface,
+            border: true,
+            elevation: ElsepageElevation.card
         )
-        .font(.caption.weight(.medium))
-        .foregroundStyle(Color.elsepageInteractive)
-        Spacer(minLength: 0)
-        Button(model.showingOptimized ? "查看我的原话" : "查看 AI 优化版") {
-            if model.showingOptimized { model.showRaw() } else { model.showOptimized() }
+    }
+
+    private var draftFooterHint: String {
+        if model.isVoiceRecording { return "结束录音后即可保存" }
+        if !model.canSubmit { return "写下或说出一两句即可保存" }
+        return "先保存在本机，随后邀请页外回应"
+    }
+
+    /// Unique non-empty highlight quotes from this reading session, ordered with
+    /// the focused locator quote first so the user always sees what sparked them.
+    private var anchorQuotes: [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        let candidates = [model.locator.textHighlight].compactMap { $0 } + model.highlightTexts
+        for raw in candidates {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            result.append(trimmed)
         }
-        .font(.caption)
-        .buttonStyle(.bordered)
-        // A11Y-03: keep the switch reachable at the 44pt minimum.
-        .controlSize(.regular)
+        return result
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.small) {
-            Text(bookline)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text(durationLine)
-                .font(.system(.title2, design: .serif, weight: .semibold))
-            if let progress = model.summary.progressDelta, progress > 0 {
-                Text("这次前进了 \(progress, format: .percent.precision(.fractionLength(0)))。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: ElsepageSpacing.md) {
+            // Swiss session telemetry strip
+            HStack(alignment: .firstTextBaseline, spacing: ElsepageSpacing.sm) {
+                Text(model.book.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ElsepageColor.accent)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if !sessionTelemetryParts.isEmpty {
+                    Text(sessionTelemetryParts.joined(separator: " · "))
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(ElsepageColor.textSecondary)
+                        .lineLimit(1)
+                }
             }
-            if model.summary.session.highlightCount > 0 || model.summary.session.noteCount > 0 {
-                Text(annotationLine)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+
+            if !anchorQuotes.isEmpty {
+                highlightAnchorCard(quotes: anchorQuotes)
+            } else {
+                Text(durationLine)
+                    .font(.system(.title3, design: .serif, weight: .semibold))
+                    .foregroundStyle(ElsepageColor.textPrimary)
             }
+
             if let audioNotice = model.audioNotice {
                 Label(audioNotice, systemImage: "waveform.badge.exclamationmark")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            if let quote = model.locator.textHighlight, !quote.isEmpty {
-                Text(quote)
-                    .font(.system(.body, design: .serif))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(4)
+                    .foregroundStyle(ElsepageColor.textSecondary)
             }
         }
     }
 
-    private var bookline: String { "刚刚读了《\(model.book.title)》" }
+    /// Compact context strip displayed above the saved conversation modules.
+    private var savedSessionBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: ElsepageSpacing.sm) {
+                Text("《\(model.book.title)》")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ElsepageColor.accent)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if !sessionTelemetryParts.isEmpty {
+                    Text(sessionTelemetryParts.joined(separator: " · "))
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(ElsepageColor.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+            if let firstQuote = anchorQuotes.first {
+                Text("「\(firstQuote)」")
+                    .font(.system(.footnote, design: .serif))
+                    .foregroundStyle(ElsepageColor.textSecondary)
+                    .lineLimit(2)
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) {
+                        Capsule()
+                            .fill(ElsepageColor.accent.opacity(0.6))
+                            .frame(width: 2)
+                    }
+            }
+        }
+        .padding(.bottom, 2)
+    }
+
+    private func highlightAnchorCard(quotes: [String]) -> some View {
+        let safeIndex = min(activeHighlightIndex, max(0, quotes.count - 1))
+        let quote = quotes[safeIndex]
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("刚刚划下的句子 · 触发思考")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ElsepageColor.textSecondary)
+                Spacer(minLength: 0)
+                if quotes.count > 1 {
+                    Button {
+                        withAnimation(ElsepageMotion.interactive(reduceMotion: reduceMotion)) {
+                            activeHighlightIndex = (safeIndex + 1) % quotes.count
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("\(safeIndex + 1) / \(quotes.count)")
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(ElsepageColor.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(ElsepageColor.accentSoft, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("切换下一条本次划线")
+                }
+            }
+
+            Text("「\(quote)」")
+                .font(.system(.subheadline, design: .serif))
+                .foregroundStyle(ElsepageColor.textPrimary)
+                .lineSpacing(5)
+                .lineLimit(4)
+        }
+        .padding(.vertical, 12)
+        .padding(.leading, 14)
+        .padding(.trailing, 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            ElsepageColor.surface,
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .overlay(alignment: .leading) {
+            UnevenRoundedRectangle(
+                topLeadingRadius: 10,
+                bottomLeadingRadius: 10,
+                bottomTrailingRadius: 0,
+                topTrailingRadius: 0,
+                style: .continuous
+            )
+            .fill(ElsepageColor.accent)
+            .frame(width: 3)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline)
+        }
+    }
+
+    private var sessionTelemetryParts: [String] {
+        var parts: [String] = []
+        if model.summary.session.endedAt != nil {
+            let minutes = Int((model.summary.readingDuration / 60).rounded(.down))
+            if minutes > 0 { parts.append("\(minutes) 分钟") }
+        }
+        if let progress = model.summary.progressDelta, progress > 0 {
+            let percent = Int((progress * 100).rounded())
+            if percent > 0 { parts.append("+\(percent)%") }
+        }
+        let highlights = model.summary.session.highlightCount
+        let notes = model.summary.session.noteCount
+        if highlights > 0 { parts.append("\(highlights) 处划线") }
+        if notes > 0 { parts.append("\(notes) 条批注") }
+        return parts
+    }
 
     private var durationLine: String {
         guard model.summary.session.endedAt != nil else { return "这句话让你想到什么？" }
         let minutes = Int((model.summary.readingDuration / 60).rounded(.down))
-        return minutes > 0 ? "这一段约 \(minutes) 分钟" : "这一段阅读结束了"
-    }
-
-    private var annotationLine: String {
-        let highlights = model.summary.session.highlightCount
-        let notes = model.summary.session.noteCount
-        switch (highlights, notes) {
-        case (let h, let n) where h > 0 && n > 0: return "留下了 \(h) 个高亮和 \(n) 条批注。"
-        case (let h, _) where h > 0: return "留下了 \(h) 个高亮。"
-        case (_, let n) where n > 0: return "留下了 \(n) 条批注。"
-        default: return ""
-        }
+        return minutes > 0 ? "这一段约 \(minutes) 分钟，留下了什么念头？" : "读完这一段，留下了什么念头？"
     }
 
     private func disclosureLine(_ disclosure: ContextDisclosure) -> String {
@@ -1382,136 +1524,192 @@ struct ReflectionConversationView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.medium) {
+                VStack(alignment: .leading, spacing: ElsepageSpacing.md) {
                     if let header { header }
                     if let audioNotice = model.audioNotice {
                         Label(audioNotice, systemImage: "waveform.badge.exclamationmark")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    userTurn(
-                        text: rootTextOverride ?? model.reflection.displayText,
-                        canDelete: model.canDeleteRoot
-                    )
-                    if let audioFileName = model.audioFileName {
-                        ReflectionAudioAttachment(
-                            fileName: audioFileName,
-                            onDelete: { Task { await model.deleteAudio() } }
-                        )
+                            .foregroundStyle(ElsepageColor.textSecondary)
                     }
 
-            ForEach(model.messages) { message in
-                Divider()
-                VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.small) {
-                    if message.author == .agent {
-                        AgentMarkdownText(
-                            content: message.content,
-                            provenance: model.responseProvenance[message.id] ?? .init(evidence: [], citations: []),
-                            openCitation: openCitation,
-                            authorship: assistantAuthorship
-                        )
-                        .copyMessageContextMenu(
-                            content: message.content,
-                            authorLabel: assistantDisplayName,
-                            date: message.createdAt
-                        )
-                    } else {
-                        SelectableTextBody(
-                            content: message.content,
-                            authorship: userAuthorship
-                        )
-                        .copyMessageContextMenu(
-                            content: message.content,
-                            authorLabel: userDisplayName,
-                            date: message.createdAt,
-                            onDelete: message.id == model.latestUserMessageID
-                                ? { confirmsDeletion = true }
-                                : nil
-                        )
-                    }
-                    if message.author == .user, let audioFileName = message.audioFileName {
-                        ReflectionAudioAttachment(
-                            fileName: audioFileName,
-                            onDelete: { Task { await model.deleteMessageAudio(message.id) } }
-                        )
-                    }
-                    if message.author == .agent, showsInlineProvenance {
-                        provenance(for: message)
-                    }
-                }
-            }
-
-            if let pending = model.pendingUserMessage {
-                Divider()
-                VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.small) {
-                    SelectableTextBody(
-                        content: pending.content,
-                        authorship: userAuthorship
-                    )
-                    switch pending.deliveryState {
-                    case .sending:
-                        Label("发送中…", systemImage: "clock")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    case .failed:
-                        Button("重新发送") {
-                            Task { await model.retryPendingSend() }
+                    // Primary user reflection module (highest visual authority)
+                    VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("我的原话")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ElsepageColor.textPrimary)
+                            Spacer(minLength: 8)
+                            Text(ElsepageDateFormat.dateTime(model.reflection.createdAt))
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(ElsepageColor.textTertiary)
                         }
-                        .font(.caption.weight(.semibold))
+                        userTurn(
+                            text: rootTextOverride ?? model.reflection.displayText,
+                            canDelete: model.canDeleteRoot
+                        )
+                        if let audioFileName = model.audioFileName {
+                            ReflectionAudioAttachment(
+                                fileName: audioFileName,
+                                onDelete: { Task { await model.deleteAudio() } }
+                            )
+                            .padding(.top, 2)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .elsepageCardSurface(
+                        radius: ElsepageRadius.card,
+                        fill: ElsepageColor.surface,
+                        border: true,
+                        elevation: ElsepageElevation.card
+                    )
+
+                    ForEach(model.messages) { message in
+                        if message.author == .agent {
+                            swissAgentModule(for: message)
+                        } else {
+                            swissFollowUpUserModule(for: message)
+                        }
+                    }
+
+                    if let pending = model.pendingUserMessage {
+                        VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
+                            SelectableTextBody(
+                                content: pending.content,
+                                authorship: userAuthorship
+                            )
+                            switch pending.deliveryState {
+                            case .sending:
+                                Label("发送中…", systemImage: "clock")
+                                    .font(.caption)
+                                    .foregroundStyle(ElsepageColor.textSecondary)
+                            case .failed:
+                                Button("重新发送") {
+                                    Task { await model.retryPendingSend() }
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ElsepageColor.accent)
+                                .frame(minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .elsepageCardSurface(
+                            radius: ElsepageRadius.card,
+                            fill: ElsepageColor.surface,
+                            border: true
+                        )
+                        .id(pending.id)
+                    }
+
+                    if !model.streamingResponse.isEmpty || model.isResponding {
+                        VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.mini)
+                                Text(model.streamingResponse.isEmpty ? "页外正在理解你的表达…" : "页外回应")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(ElsepageColor.accent)
+                            }
+                            if !model.streamingResponse.isEmpty {
+                                AgentMarkdownText(content: model.streamingResponse, isSecondary: true)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            ElsepageColor.surfaceSecondary,
+                            in: RoundedRectangle(cornerRadius: ElsepageRadius.card, style: .continuous)
+                        )
+                        .overlay(alignment: .top) {
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: ElsepageRadius.card,
+                                bottomLeadingRadius: 0,
+                                bottomTrailingRadius: 0,
+                                topTrailingRadius: ElsepageRadius.card,
+                                style: .continuous
+                            )
+                            .fill(ElsepageColor.accent)
+                            .frame(height: 2.5)
+                        }
+                        .overlay {
+                            RoundedRectangle(cornerRadius: ElsepageRadius.card, style: .continuous)
+                                .stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline)
+                        }
+                    }
+                    Color.clear.frame(height: 1).id("reflection-agent-response")
+
+                    if let connected = model.connectedReflection {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "link")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ElsepageColor.accent)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("关联过去的你")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(ElsepageColor.accent)
+                                Text(connected.originalText)
+                                    .font(.subheadline)
+                                    .foregroundStyle(ElsepageColor.textSecondary)
+                                    .lineLimit(3)
+                            }
+                        }
+                        .padding(13)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            ElsepageColor.accentSoft,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(ElsepageColor.accent.opacity(0.24), lineWidth: ElsepageBorder.hairline)
+                        }
+                    }
+
+                    if let notice = model.agentNotice {
+                        Text(notice)
+                            .font(.footnote)
+                            .foregroundStyle(ElsepageColor.textSecondary)
+                    }
+                    if model.isAwaitingFirstReply {
+                        Button("让页外回应") {
+                            Task { await model.requestAgentReply() }
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(ElsepageColor.accent)
                         .frame(minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
-                }
-                .id(pending.id)
-            }
-
-            if !model.streamingResponse.isEmpty {
-                AgentMarkdownText(content: model.streamingResponse, isSecondary: true)
-            } else if model.isResponding {
-                HStack(spacing: ElsepageTheme.Spacing.small) {
-                    ProgressView().controlSize(.small)
-                    Text("页外正在理解你的表达…")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Color.clear.frame(height: 1).id("reflection-agent-response")
-            if let connected = model.connectedReflection {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("过去的你").font(.caption.weight(.semibold)).foregroundStyle(Color.elsepageInteractive)
-                    Text(connected.originalText).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
-                }
-            }
-            if let notice = model.agentNotice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-            if model.isAwaitingFirstReply {
-                Button("让页外回应") {
-                    Task { await model.requestAgentReply() }
-                }
-                .font(.caption.weight(.semibold))
-                .frame(minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            if let disclosure = model.contextDisclosure {
-                Label(disclosureLine(disclosure), systemImage: "doc.text.magnifyingglass")
-                    .font(.caption).foregroundStyle(.tertiary).textSelection(.enabled)
-            }
-
-                    if let recordExtras {
-                        Divider()
-                        recordExtras
+                    if let disclosure = model.contextDisclosure {
+                        Label(disclosureLine(disclosure), systemImage: "doc.text.magnifyingglass")
+                            .font(.caption)
+                            .foregroundStyle(ElsepageColor.textTertiary)
+                            .textSelection(.enabled)
                     }
 
-                    Divider()
+                    if let recordExtras {
+                        recordExtras
+                            .padding(.top, 4)
+                    }
+
                     ReflectionComposer(
                         model: model,
                         isVoiceInputActive: $isVoiceInputActive,
                         isFocused: $isComposerFocused,
                         contextualStrings: contextualStrings
                     )
+                    .padding(12)
+                    .elsepageCardSurface(
+                        radius: ElsepageRadius.card,
+                        fill: ElsepageColor.surface,
+                        border: true
+                    )
 
                     Color.clear.frame(height: 1).id("reflection-conversation-bottom")
                 }
-                .padding(ElsepageTheme.Spacing.pageInset)
+                .padding(ElsepageSpacing.page)
                 .background(ConversationTouchDelivery())
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -1520,7 +1718,7 @@ struct ReflectionConversationView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
-            .background(Color.elsepageBackground)
+            .background(ElsepageColor.canvas)
             .onChange(of: isComposerFocused) { _, focused in
                 Perf.shared.event("composer.focus changed=\(focused)")
             }
@@ -1538,7 +1736,7 @@ struct ReflectionConversationView: View {
                 if !isEmpty { proxy.scrollTo("reflection-agent-response", anchor: .bottom) }
             }
         }
-        .background(Color(uiColor: .secondarySystemBackground).ignoresSafeArea())
+        .background(ElsepageColor.canvas.ignoresSafeArea())
         .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .task { await model.load() }
@@ -1558,6 +1756,110 @@ struct ReflectionConversationView: View {
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
         )) { Button("好") {} } message: { Text(model.errorMessage ?? "") }
+    }
+
+    private func swissAgentModule(for message: ReflectionMessage) -> some View {
+        let provenanceData = model.responseProvenance[message.id] ?? .init(evidence: [], citations: [])
+        let hasProvenance = showsInlineProvenance && !provenanceData.evidence.isEmpty
+
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(normalizedIdentity(assistantDisplayName, fallback: "页外"))回应")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ElsepageColor.accent)
+                    Spacer(minLength: 8)
+                    Text(ElsepageDateFormat.dateTime(message.createdAt))
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(ElsepageColor.textTertiary)
+                }
+
+                AgentMarkdownText(
+                    content: message.content,
+                    provenance: provenanceData,
+                    openCitation: openCitation,
+                    authorship: assistantAuthorship
+                )
+                .copyMessageContextMenu(
+                    content: message.content,
+                    authorLabel: assistantDisplayName,
+                    date: message.createdAt
+                )
+            }
+            .padding(14)
+
+            if hasProvenance {
+                Rectangle()
+                    .fill(ElsepageColor.border)
+                    .frame(height: ElsepageBorder.hairline)
+                provenance(for: message)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            ElsepageColor.surfaceSecondary,
+            in: RoundedRectangle(cornerRadius: ElsepageRadius.card, style: .continuous)
+        )
+        .overlay(alignment: .top) {
+            UnevenRoundedRectangle(
+                topLeadingRadius: ElsepageRadius.card,
+                bottomLeadingRadius: 0,
+                bottomTrailingRadius: 0,
+                topTrailingRadius: ElsepageRadius.card,
+                style: .continuous
+            )
+            .fill(ElsepageColor.accent)
+            .frame(height: 2.5)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: ElsepageRadius.card, style: .continuous)
+                .stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline)
+        }
+    }
+
+    private func swissFollowUpUserModule(for message: ReflectionMessage) -> some View {
+        VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(normalizedIdentity(userDisplayName, fallback: "我"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ElsepageColor.textPrimary)
+                Spacer(minLength: 8)
+                Text(ElsepageDateFormat.dateTime(message.createdAt))
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(ElsepageColor.textTertiary)
+            }
+
+            SelectableTextBody(
+                content: message.content,
+                authorship: userAuthorship
+            )
+            .copyMessageContextMenu(
+                content: message.content,
+                authorLabel: userDisplayName,
+                date: message.createdAt,
+                onDelete: message.id == model.latestUserMessageID
+                    ? { confirmsDeletion = true }
+                    : nil
+            )
+
+            if let audioFileName = message.audioFileName {
+                ReflectionAudioAttachment(
+                    fileName: audioFileName,
+                    onDelete: { Task { await model.deleteMessageAudio(message.id) } }
+                )
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .elsepageCardSurface(
+            radius: ElsepageRadius.card,
+            fill: ElsepageColor.surface,
+            border: true
+        )
     }
 
     private func userTurn(text: String, canDelete: Bool) -> some View {
@@ -1832,6 +2134,8 @@ private struct ReflectionComposer: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderedProminent)
+        .tint(ElsepageColor.accent)
+        .foregroundStyle(ElsepageColor.onAccent)
         .buttonBorderShape(.circle)
         .accessibilityLabel("发送")
         .disabled(!ReflectionComposerPolicy.canSend(
