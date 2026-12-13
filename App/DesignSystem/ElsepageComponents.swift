@@ -218,6 +218,30 @@ struct ElsepageBookCover: View {
             artwork
                 .frame(width: size.width, height: size.height)
                 .clipped()
+            // Subtle matte paper grain & spine hinge seam on standalone grid covers
+            // so the 3-column grid shares the same physical print feel as the 3D shelf.
+            if showsShadow {
+                Image(uiImage: BookPaperGrain.tile)
+                    .resizable(resizingMode: .tile)
+                    .blendMode(.overlay)
+                    .opacity(image == nil ? 0.09 : 0.045)
+                    .allowsHitTesting(false)
+                HStack(spacing: 0) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.22), location: 0.0),
+                            .init(color: .white.opacity(0.12), location: 0.35),
+                            .init(color: .black.opacity(0.16), location: 0.62),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: min(8, width * 0.07))
+                    Spacer(minLength: 0)
+                }
+                .allowsHitTesting(false)
+            }
             // The generated cover label is decorative repetition of the title
             // below it. At accessibility sizes it cannot fit the fixed 2:3 box
             // and breaks mid-word, so leave the gradient artwork alone.
@@ -227,6 +251,19 @@ struct ElsepageBookCover: View {
         .clipShape(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         )
+        .overlay {
+            if showsShadow {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.24), .black.opacity(0.16)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.5
+                    )
+            }
+        }
         .shadow(
             color: showsShadow ? ElsepageBookCoverMetrics.shadowColor : .clear,
             radius: showsShadow ? ElsepageBookCoverMetrics.shadowRadius : 0,
