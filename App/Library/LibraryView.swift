@@ -420,29 +420,16 @@ struct LibraryView: View {
 
     private func allBooksButton(bookCount: Int, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Text("全部书籍")
-                    .font(.footnote.weight(.semibold))
+                    .font(.footnote.weight(.medium))
                     .foregroundStyle(ElsepageColor.textSecondary)
-                Text("\(bookCount)")
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(ElsepageColor.textTertiary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(ElsepageColor.surfaceSecondary, in: Capsule())
-                Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(ElsepageColor.textTertiary)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 16)
             .frame(minHeight: 44)
-            .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(ElsepageColor.border.opacity(0.7))
-                    .frame(height: ElsepageBorder.hairline)
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -462,11 +449,9 @@ struct LibraryView: View {
         let gridBooks = model.visibleBooks
 
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text("全部藏书 · \(gridBooks.count)")
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(ElsepageColor.textTertiary)
+            // Single clean hairline leading into sort and back-to-top controls;
+            // no duplicate section title below the "全部书籍" scroll cue.
+            HStack(spacing: 0) {
                 Rectangle()
                     .fill(ElsepageColor.border.opacity(0.75))
                     .frame(height: ElsepageBorder.hairline)
