@@ -135,7 +135,7 @@ struct LibraryShelfRow: View {
                     index: entry.index,
                     facesLeft: faceDistance < 0,
                     turn: Double(turn),
-                    width: coverWidth * (1 - 0.18 * min(1, abs(faceDistance)))
+                    scale: 1 - 0.16 * min(1, abs(faceDistance))
                 )
                 .offset(x: x)
                 .zIndex(-Double(abs(distance)))
@@ -156,7 +156,7 @@ struct LibraryShelfRow: View {
         return (distance < 0 ? -1 : 1) * (0.75 + 0.25 * eased)
     }
 
-    private func bookButton(_ book: Book, index: Int, facesLeft: Bool, turn: Double, width: CGFloat) -> some View {
+    private func bookButton(_ book: Book, index: Int, facesLeft: Bool, turn: Double, scale: CGFloat) -> some View {
         let isFocused = index == focusIndex
 
         return Button {
@@ -174,7 +174,8 @@ struct LibraryShelfRow: View {
                 namespace: namespace,
                 zoomActive: isFocused && !isMoving,
                 facesLeft: facesLeft,
-                coverWidth: width,
+                coverWidth: coverWidth,
+                scale: scale,
                 turn: turn
             )
             .frame(width: isFocused ? coverWidth : Self.slotWidth)
