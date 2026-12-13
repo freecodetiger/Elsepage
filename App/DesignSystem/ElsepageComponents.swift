@@ -393,6 +393,7 @@ struct ElsepageSearchField: View {
     /// Focus on appear, for fields revealed by an icon tap rather than a tap
     /// on the field itself.
     var autoFocus: Bool = false
+    var showsBackground: Bool = true
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -429,12 +430,14 @@ struct ElsepageSearchField: View {
                 .accessibilityLabel("清除搜索")
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .frame(minHeight: ElsepageSpacing.fieldMinHeight)
-        .background(
-            Color(uiColor: .tertiarySystemFill),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-        )
+        .background {
+            if showsBackground {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(uiColor: .tertiarySystemFill))
+            }
+        }
         .onAppear {
             guard autoFocus else { return }
             // The field is not in the responder chain on the same run-loop turn

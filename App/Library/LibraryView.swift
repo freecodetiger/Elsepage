@@ -56,12 +56,12 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                shelfHeader
-                ZStack {
-                    Color.elsepageBackground.ignoresSafeArea()
-                    if model.books.isEmpty { emptyLibrary } else { bookList(model) }
-                }
+            ZStack {
+                Color.elsepageBackground.ignoresSafeArea()
+                if model.books.isEmpty { emptyLibrary } else { bookList(model) }
+            }
+            .overlay(alignment: .top) {
+                floatingShelfControls
             }
             .background(Color.elsepageBackground.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
@@ -292,7 +292,7 @@ struct LibraryView: View {
                     .padding(.top, 24)
             }
         }
-        .padding(.top, min(28, max(10, height * 0.038)))
+        .padding(.top, min(84, max(66, height * 0.09)))
         .padding(.bottom, 148)
         .frame(maxWidth: .infinity)
     }
@@ -448,9 +448,10 @@ struct LibraryView: View {
             ContentUnavailableView.search(text: model.searchQuery)
                 .frame(maxWidth: .infinity, minHeight: 260)
                 .padding(.horizontal, ElsepageTheme.Spacing.pageInset)
+                .padding(.top, 64)
         } else {
             bookGrid(model.visibleBooks, width: width)
-                .padding(.top, 4)
+                .padding(.top, 64)
         }
     }
 
@@ -484,13 +485,22 @@ struct LibraryView: View {
         .accessibilityLabel("返回书架顶部")
     }
 
-    // MARK: - Header & shared pieces
+    // MARK: - Floating top glass controls & shared pieces
 
-    /// Swiss top bar: search, centered tabular index pill (`02 / 06`), and settings.
-    private var shelfHeader: some View {
-        HStack(spacing: ElsepageTheme.Spacing.small) {
+    /// Two independent floating Liquid Glass buttons (search on the left,
+    /// settings on the right) mirroring the floating bottom glass bar so the
+    /// scroll view owns the entire top of the screen.
+    private var floatingShelfControls: some View {
+        HStack(spacing: ElsepageSpacing.sm) {
             if showsSearch {
-                ElsepageSearchField(text: $model.searchQuery, prompt: "搜索书名或作者", autoFocus: true)
+                ElsepageSearchField(
+                    text: $model.searchQuery,
+                    prompt: "搜索书名或作者",
+                    autoFocus: true,
+                    showsBackground: false
+                )
+                .shelfFloatingGlass(Capsule())
+
                 Button {
                     withAnimation(.snappy(duration: 0.2)) {
                         showsSearch = false
@@ -498,62 +508,36 @@ struct LibraryView: View {
                     }
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(ElsepageColor.textSecondary)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(ElsepageColor.textPrimary)
                         .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .shelfFloatingGlass(Circle())
                 .accessibilityLabel("结束搜索")
             } else {
-                headerIcon("magnifyingglass", label: "搜索") {
+                floatingGlassIcon("magnifyingglass", label: "搜索") {
                     withAnimation(.snappy(duration: 0.2)) { showsSearch = true }
                 }
                 Spacer(minLength: 0)
-                if let indexText = shelfIndexText {
-                    Text(indexText)
-                        .font(.caption.weight(.semibold))
-                        .monospacedDigit()
-                        .tracking(1.0)
-                        .foregroundStyle(ElsepageColor.textSecondary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .background(ElsepageColor.surface, in: Capsule())
-                        .overlay {
-                            Capsule()
-                                .stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline)
-                        }
-                        .accessibilityHidden(true)
-                }
-                Spacer(minLength: 0)
-                headerIcon("gearshape", label: "设置") { showsSettings = true }
+                floatingGlassIcon("gearshape", label: "设置") { showsSettings = true }
             }
         }
         .padding(.horizontal, ElsepageSpacing.page)
-        .padding(.top, 4)
-        .padding(.bottom, 6)
-        .frame(minHeight: 52)
+        .padding(.top, 6)
     }
 
-    private var shelfIndexText: String? {
-        let books = model.visibleBooks
-        guard !books.isEmpty else { return nil }
-        let currentID = model.currentBook?.id
-        let focusIndex = books.firstIndex { $0.id == shelfFocusID }
-            ?? books.firstIndex { $0.id == currentID }
-            ?? 0
-        return String(format: "%02d / %02d", focusIndex + 1, books.count)
-    }
-
-    private func headerIcon(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+    private func floatingGlassIcon(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(ElsepageColor.textSecondary)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(ElsepageColor.textPrimary)
                 .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .shelfFloatingGlass(Circle())
         .accessibilityLabel(label)
     }
 
@@ -648,6 +632,35 @@ struct ZoomSource<ID: Hashable>: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Applies native iOS 26 Liquid Glass (with material & Reduce Transparency
+/// fallbacks) to the shelf's floating search and settings buttons.
+private struct ShelfFloatingGlass<S: Shape>: ViewModifier {
+    let shape: S
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content
+                .background(ElsepageColor.surface, in: shape)
+                .overlay(shape.stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline))
+        } else if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: shape)
+        } else {
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.stroke(ElsepageColor.border.opacity(0.6), lineWidth: ElsepageBorder.hairline))
+                .shadow(color: Color.black.opacity(0.08), radius: 10, y: 3)
+        }
+    }
+}
+
+private extension View {
+    func shelfFloatingGlass<S: Shape>(_ shape: S) -> some View {
+        modifier(ShelfFloatingGlass(shape: shape))
     }
 }
 
