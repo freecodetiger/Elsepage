@@ -164,34 +164,28 @@ struct ElsepageBookCover: View {
     /// metadata over it only fights the art (titles are frequently a concatenated
     /// multi-book string). The label is reserved for the generated placeholder.
     private var titleFont: Font {
-        // A 120pt grid cover leaves ~98pt of label width; 17pt serif broke
-        // "Foundation" mid-word ("Foundatio / n"). Scale with the cover so
-        // the placeholder wraps at word boundaries on the smallest covers.
-        let size = min(17, max(12, width * 0.13))
-        return .system(size: size, weight: .semibold, design: .serif)
+        let size = min(16.5, max(11.5, width * 0.105))
+        return .system(size: size, weight: .medium, design: .serif)
     }
 
     private var label: some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.xSmall) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(titleFont)
-                .lineLimit(3)
-                // The cover frame is fixed 2:3 while the title follows Dynamic
-                // Type; graceful downscale keeps oversized type inside the
-                // artwork instead of clipping it (A11Y-01). The card's real
-                // title text below the cover always renders at full size.
-                .minimumScaleFactor(0.5)
-            if let author, !author.isEmpty {
+                .tracking(0.7)
+                .lineLimit(2)
+                .minimumScaleFactor(0.65)
+            if let author, !author.isEmpty, width >= 140 {
                 Text(author)
-                    .font(ElsepageTheme.Typography.metadata)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.5)
-                    .opacity(0.72)
+                    .font(.system(size: 10.5, weight: .regular))
+                    .tracking(0.4)
+                    .lineLimit(1)
+                    .opacity(0.64)
             }
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 14)
+        .foregroundStyle(Color(white: 0.97).opacity(0.92))
+        .padding(.horizontal, max(10, width * 0.085))
+        .padding(.vertical, max(12, width * 0.095))
     }
 
     @ViewBuilder
@@ -201,12 +195,95 @@ struct ElsepageBookCover: View {
                 .resizable()
                 .scaledToFill()
         } else {
-            LinearGradient(
-                colors: ElsepageBookCoverMetrics.palette(seed: seed),
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            ZStack {
+                LinearGradient(
+                    colors: ElsepageBookCoverMetrics.palette(seed: seed),
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                editorialPrintMotif(variant: abs(seed) % 4)
+            }
         }
+    }
+
+    /// Deterministic modernist print-edition graphic for coverless EPUBs,
+    /// shifting visual recognition from dense text toward shape and color.
+    private func editorialPrintMotif(variant: Int) -> some View {
+        Canvas { context, size in
+            let w = size.width
+            let h = size.height
+            let strokeColor = Color.white.opacity(0.18)
+            let softFill = Color.white.opacity(0.08)
+
+            switch variant {
+            case 0:
+                // Concentric editorial arcs radiating from upper-right.
+                let origin = CGPoint(x: w * 0.86, y: h * 0.24)
+                for factor in [0.24, 0.42, 0.62] as [CGFloat] {
+                    let r = w * factor
+                    let rect = CGRect(x: origin.x - r, y: origin.y - r, width: r * 2, height: r * 2)
+                    context.stroke(Path(ellipseIn: rect), with: .color(strokeColor), lineWidth: 0.8)
+                }
+                let discR = w * 0.17
+                context.fill(
+                    Path(ellipseIn: CGRect(x: origin.x - discR, y: origin.y - discR, width: discR * 2, height: discR * 2)),
+                    with: .color(softFill)
+                )
+                var rule = Path()
+                rule.move(to: CGPoint(x: w * 0.12, y: h * 0.66))
+                rule.addLine(to: CGPoint(x: w * 0.88, y: h * 0.66))
+                context.stroke(rule, with: .color(Color.white.opacity(0.14)), lineWidth: 0.6)
+
+            case 1:
+                // Swiss golden-ratio tonal horizon plate & registration line.
+                let plate = CGRect(x: w * 0.12, y: h * 0.11, width: w * 0.76, height: h * 0.48)
+                context.fill(Path(roundedRect: plate, cornerRadius: 2), with: .color(softFill))
+                context.stroke(Path(roundedRect: plate, cornerRadius: 2), with: .color(strokeColor), lineWidth: 0.7)
+                let innerDisc = CGRect(x: w * 0.34, y: h * 0.23, width: w * 0.32, height: w * 0.32)
+                context.fill(Path(ellipseIn: innerDisc), with: .color(Color.white.opacity(0.10)))
+
+            case 2:
+                // Classical modernist arch framing quiet bookcloth space.
+                let archW = w * 0.56
+                let archH = h * 0.44
+                let left = (w - archW) / 2
+                let top = h * 0.14
+                var arch = Path()
+                arch.move(to: CGPoint(x: left, y: top + archH))
+                arch.addLine(to: CGPoint(x: left, y: top + archW / 2))
+                arch.addArc(
+                    center: CGPoint(x: left + archW / 2, y: top + archW / 2),
+                    radius: archW / 2,
+                    startAngle: .degrees(180),
+                    endAngle: .degrees(0),
+                    clockwise: false
+                )
+                arch.addLine(to: CGPoint(x: left + archW, y: top + archH))
+                arch.closeSubpath()
+                context.fill(arch, with: .color(softFill))
+                context.stroke(arch, with: .color(strokeColor), lineWidth: 0.8)
+
+            default:
+                // Serene tonal sun disc + minimal horizontal horizon bar.
+                let r = w * 0.25
+                let center = CGPoint(x: w * 0.54, y: h * 0.34)
+                context.fill(
+                    Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
+                    with: .color(Color.white.opacity(0.11))
+                )
+                let ring = r * 1.38
+                context.stroke(
+                    Path(ellipseIn: CGRect(x: center.x - ring, y: center.y - ring, width: ring * 2, height: ring * 2)),
+                    with: .color(Color.white.opacity(0.12)),
+                    lineWidth: 0.65
+                )
+                var band = Path()
+                band.move(to: CGPoint(x: w * 0.14, y: h * 0.64))
+                band.addLine(to: CGPoint(x: w * 0.86, y: h * 0.64))
+                context.stroke(band, with: .color(strokeColor), lineWidth: 0.7)
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     var body: some View {
@@ -219,12 +296,11 @@ struct ElsepageBookCover: View {
                 .frame(width: size.width, height: size.height)
                 .clipped()
             // Subtle matte paper grain & spine hinge seam on standalone grid covers
-            // so the 3-column grid shares the same physical print feel as the 3D shelf.
+            // using direct hardware Alpha blending (zero offscreen blend pass).
             if showsShadow {
                 Image(uiImage: BookPaperGrain.tile)
                     .resizable(resizingMode: .tile)
-                    .blendMode(.overlay)
-                    .opacity(image == nil ? 0.09 : 0.045)
+                    .opacity(image == nil ? 0.45 : 0.22)
                     .allowsHitTesting(false)
                 HStack(spacing: 0) {
                     LinearGradient(

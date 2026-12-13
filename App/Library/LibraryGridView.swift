@@ -42,8 +42,8 @@ struct LibraryGridView: View {
     @State private var suppressTapUntil = Date.distantPast
 
     private let pageInset: CGFloat = 16
-    private let columnSpacing: CGFloat = 12
-    private let rowSpacing: CGFloat = 24
+    private let columnSpacing: CGFloat = 14
+    private let rowSpacing: CGFloat = 18
 
     /// A fixed three columns, not `.adaptive`: adaptive negotiates the item
     /// width against the content's own sizing and settles wider than its
@@ -250,33 +250,23 @@ struct LibraryGridView: View {
             VStack(alignment: .leading, spacing: 6) {
                 coverArt(book)
 
-                // A quiet "where was I" cue for every other book. The
-                // current book owns the full progress row above; this is
-                // only a 2pt line, not a third text line.
-                //
-                // Always laid out, even at zero: a line present on only some
-                // books made those cells taller, and the grid centres a cell
-                // in its row, so their covers rode a few points higher than
-                // their neighbours'.
+                // Quiet 2pt reading progress cue only once reading has started;
+                // always laid out so every cover in a row stays aligned.
                 ProgressView(value: progress(book) ?? 0)
                     .tint(.elsepageInteractive)
                     .frame(height: 2)
                     .opacity((progress(book) ?? 0) > 0 ? 1 : 0)
                     .accessibilityHidden(true)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                // Space is reserved for both lines whether or not the title
-                // needs them, so every cell in a row is the same height and
-                // its cover lands at the same y as the rest.
+            // Pure cover gallery at standard sizes — zero cramped multi-line
+            // Chinese labels underneath. Accessibility sizes retain a single
+            // readable title below the capped cover.
+            if dynamicTypeSize.isAccessibilitySize {
                 Text(book.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.elsepageTextPrimary)
-                    .lineLimit(2, reservesSpace: true)
+                    .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                Text(authorName(book))
-                    .font(.footnote)
-                    .foregroundStyle(Color.elsepageTextSecondary)
-                    .lineLimit(1, reservesSpace: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -311,14 +301,30 @@ struct LibraryGridView: View {
             showsShadow: false,
             width: coverWidth
         )
+        .overlay {
+            Image(uiImage: BookPaperGrain.tile)
+                .resizable(resizingMode: .tile)
+                .opacity(cover(book) == nil ? 0.42 : 0.20)
+                .clipShape(RoundedRectangle(cornerRadius: ElsepageBookCoverMetrics.cornerRadius, style: .continuous))
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .leading) {
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.22), location: 0.0),
+                    .init(color: .white.opacity(0.11), location: 0.35),
+                    .init(color: .black.opacity(0.15), location: 0.62),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: min(8, coverWidth * 0.07))
+            .clipShape(RoundedRectangle(cornerRadius: ElsepageBookCoverMetrics.cornerRadius, style: .continuous))
+            .allowsHitTesting(false)
+        }
         .modifier(ZoomSource(id: book.id, namespace: transitionNamespace))
         .task(id: book.id) { await loadCover(book) }
-    }
-
-    private func authorName(_ book: Book) -> String {
-        guard let author = book.author?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !author.isEmpty else { return "未知作者" }
-        return author
     }
 }
 

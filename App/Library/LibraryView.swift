@@ -251,15 +251,16 @@ struct LibraryView: View {
 
         VStack(spacing: 0) {
             if let focusIndex, stageWidth > 0 {
-                let sideCapacity = stageWidth >= 340 ? 2 : (stageWidth >= 220 ? 1 : 0)
+                // Favor larger artwork: frame the centered cover generously with
+                // one crisp spine beside it plus a glimpse of the next volume.
+                let sideCapacity = stageWidth >= 260 ? 1 : 0
                 let sideCount = min(sideCapacity, books.count / 2)
                 let sideWidth = sideCount > 0
                     ? CGFloat(sideCount) * LibraryShelfRow.slotWidth + LibraryShelfRow.coverGap
                     : 0
-                // Leave a glimpse of the next spine when the row extends past the visible slots.
-                let edgePeek: CGFloat = sideCount > 0 && books.count > sideCount + 1 ? 10 : 0
+                let edgePeek: CGFloat = sideCount > 0 && books.count > sideCount + 1 ? 24 : 0
                 let coverWidth = min(
-                    dynamicTypeSize.isAccessibilitySize ? 132 : 180,
+                    dynamicTypeSize.isAccessibilitySize ? 132 : 210,
                     stageWidth - 2 * (sideWidth + edgePeek)
                 )
 
@@ -278,24 +279,21 @@ struct LibraryView: View {
 
                 if books.count > 1 {
                     shelfRuler(count: books.count, focusIndex: focusIndex)
-                        .padding(.top, 4)
-                        .padding(.bottom, 16)
+                        .padding(.top, 2)
+                        .padding(.bottom, 18)
                 }
 
-                shelfDetails(books[focusIndex], coverWidth: coverWidth)
+                shelfDetails(books[focusIndex])
                     .padding(.horizontal, ElsepageSpacing.page)
-                    .task(id: books[focusIndex].id) {
-                        await model.loadChapterTitle(for: books[focusIndex])
-                    }
             }
             if books.count > 1 {
                 allBooksButton(bookCount: books.count, action: showGrid)
                     .padding(.horizontal, ElsepageSpacing.page)
-                    .padding(.top, 36)
+                    .padding(.top, 24)
             }
         }
-        .padding(.top, min(40, max(16, height * 0.055)))
-        .padding(.bottom, 160)
+        .padding(.top, min(28, max(10, height * 0.038)))
+        .padding(.bottom, 148)
         .frame(maxWidth: .infinity)
     }
 
@@ -327,43 +325,36 @@ struct LibraryView: View {
         .accessibilityHidden(true)
     }
 
-    /// Frameless Swiss typography resting directly on the warm canvas: the
-    /// centered 3D book already carries the identity and primary tap target.
-    private func shelfDetails(_ book: Book, coverWidth: CGFloat) -> some View {
+    /// Minimal image-first typography: a single airy serif title, plus a quiet
+    /// progress rail and numeral only once reading has begun (zero status text).
+    private func shelfDetails(_ book: Book) -> some View {
         let progress = model.progress(for: book) ?? 0
-        let chapter = model.chapterTitles[book.id]
-        let stats = model.bookStats[book.id]
         let pendingBook = nextActionModel.pendingReflection?.book
 
         return VStack(spacing: 0) {
             Button {
                 openShelfBook(book)
             } label: {
-                VStack(spacing: 0) {
+                VStack(spacing: 12) {
                     Text(book.title)
-                        .font(.system(.title2, design: .serif, weight: .semibold))
+                        .font(.system(.title3, design: .serif, weight: .medium))
+                        .tracking(1.0)
                         .foregroundStyle(ElsepageColor.textPrimary)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
 
-                    Text(subtitleLine(author: authorName(book), chapter: chapter))
-                        .font(.subheadline)
-                        .foregroundStyle(ElsepageColor.textSecondary)
-                        .lineLimit(1)
-                        .padding(.top, 6)
-
-                    progressLine(progress)
-                        .frame(width: coverWidth)
-                        .padding(.top, 20)
-
-                    Text(metaReadout(progress: progress, stats: stats))
-                        .font(.footnote.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(progress > 0 ? ElsepageColor.accent : ElsepageColor.textTertiary)
-                        .lineLimit(1)
-                        .padding(.top, 8)
+                    if progress > 0 {
+                        HStack(spacing: 10) {
+                            progressLine(progress)
+                                .frame(width: 112)
+                            Text(progressPercentText(progress))
+                                .font(.caption.weight(.medium))
+                                .monospacedDigit()
+                                .foregroundStyle(ElsepageColor.accent)
+                        }
+                    }
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 54, alignment: .top)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -371,26 +362,13 @@ struct LibraryView: View {
 
             if let pendingBook, pendingBook.id == book.id || pendingBook.id == model.currentBook?.id {
                 pendingReflectionCapsule(for: pendingBook, matchesFocus: pendingBook.id == book.id)
-                    .padding(.top, 14)
+                    .padding(.top, 10)
             }
         }
     }
 
-    private func subtitleLine(author: String, chapter: String?) -> String {
-        guard let chapter, !chapter.isEmpty else { return author }
-        return "\(author) · \(chapter)"
-    }
-
-    private func metaReadout(progress: Double, stats: BookLibraryStats?) -> String {
-        var parts = [progressText(progress)]
-        if let stats {
-            if stats.reflectionCount > 0 {
-                parts.append("\(stats.reflectionCount) 条想法")
-            } else if stats.highlightCount > 0 {
-                parts.append("\(stats.highlightCount) 处划线")
-            }
-        }
-        return parts.joined(separator: " · ")
+    private func progressPercentText(_ progress: Double) -> String {
+        "\(Int((progress * 100).rounded()))%"
     }
 
     private func pendingReflectionCapsule(for pendingBook: Book, matchesFocus: Bool) -> some View {
@@ -399,7 +377,8 @@ struct LibraryView: View {
                 Image(systemName: "square.and.pencil")
                     .font(.caption.weight(.semibold))
                 Text(matchesFocus ? "记下刚才的想法" : "补写《\(pendingBook.title)》的想法")
-                    .font(.footnote.weight(.semibold))
+                    .font(.footnote.weight(.medium))
+                    .tracking(0.4)
                     .lineLimit(1)
                 Image(systemName: "arrow.right")
                     .font(.caption2.weight(.semibold))
@@ -418,19 +397,14 @@ struct LibraryView: View {
         .accessibilityLabel(matchesFocus ? "补写上一次阅读的想法" : "补写《\(pendingBook.title)》的想法")
     }
 
+    /// Quiet, wordless visual chevron cue into the cover gallery below.
     private func allBooksButton(bookCount: Int, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Text("全部书籍")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(ElsepageColor.textSecondary)
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(ElsepageColor.textTertiary)
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            Image(systemName: "chevron.compact.down")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(ElsepageColor.textTertiary.opacity(0.75))
+                .frame(width: 56, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("全部书籍")
@@ -598,11 +572,6 @@ struct LibraryView: View {
         .accessibilityHidden(true)
     }
 
-    private func progressText(_ progress: Double) -> String {
-        guard progress > 0 else { return "未开始" }
-        return "\(Int((progress * 100).rounded()))%"
-    }
-
     private func bookGrid(_ books: [Book], width: CGFloat) -> some View {
         LibraryGridView(
             books: books,
@@ -619,12 +588,6 @@ struct LibraryView: View {
             accessibilityLabel: { accessibilityLabel(for: $0) },
             containerWidth: width
         )
-    }
-
-    private func authorName(_ book: Book) -> String {
-        guard let author = book.author?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !author.isEmpty else { return "未知作者" }
-        return author
     }
 
     private func accessibilityLabel(for book: Book) -> String {
