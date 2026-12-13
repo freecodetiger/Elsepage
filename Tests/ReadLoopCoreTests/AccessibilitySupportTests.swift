@@ -28,27 +28,47 @@ final class AccessibilitySupportTests: XCTestCase {
         XCTAssertEqual(blended.blue, 0.5, accuracy: 0.0001)
     }
 
-    /// App chrome is intentionally neutral. Reader paper themes are excluded
-    /// because reading comfort may still use warm paper/sepia surfaces.
-    func testNeutralChromeTokensStayMonochromeInLightAndDark() {
+    /// Dark mode chrome stays strictly monochrome (native Apple dark without
+    /// blue/cyan/yellow accents). Light mode pairs warm-neutral Swiss surfaces
+    /// with a single low-saturation deep indigo brand/interactive accent.
+    func testDarkChromeTokensStayMonochromeAndLightBrandIsIndigo() {
+        for (tokenName, token) in [
+            ("background", ElsepagePalette.background),
+            ("surface", ElsepagePalette.surface),
+            ("surfaceSecondary", ElsepagePalette.surfaceSecondary),
+            ("border", ElsepagePalette.border),
+            ("contentPrimary", ElsepagePalette.contentPrimary),
+            ("contentSecondary", ElsepagePalette.contentSecondary),
+            ("contentTertiary", ElsepagePalette.contentTertiary),
+            ("brand", ElsepagePalette.brand),
+            ("interactive", ElsepagePalette.interactive),
+            ("accentSoft", ElsepagePalette.accentSoft),
+            ("onInteractive", ElsepagePalette.onInteractive),
+        ] {
+            let darkColor = token.resolve(dark: true)
+            XCTAssertEqual(darkColor.red, darkColor.green, accuracy: 0.0001, "\(tokenName) red/green (dark)")
+            XCTAssertEqual(darkColor.green, darkColor.blue, accuracy: 0.0001, "\(tokenName) green/blue (dark)")
+        }
+
+        let lightBrand = ElsepagePalette.brand.resolve(dark: false)
+        XCTAssertGreaterThan(lightBrand.blue, lightBrand.red, "Light brand should stay in the deep indigo family")
+        XCTAssertEqual(
+            ElsepagePalette.interactive.resolve(dark: false),
+            lightBrand,
+            "Light interactive token mirrors the brand indigo accent"
+        )
+    }
+
+    func testInteractiveTextMeetsAAOnAccentSoftSurface() {
         for dark in [false, true] {
-            let scheme = dark ? "dark" : "light"
-            for (tokenName, token) in [
-                ("background", ElsepagePalette.background),
-                ("surface", ElsepagePalette.surface),
-                ("surfaceSecondary", ElsepagePalette.surfaceSecondary),
-                ("border", ElsepagePalette.border),
-                ("contentPrimary", ElsepagePalette.contentPrimary),
-                ("contentSecondary", ElsepagePalette.contentSecondary),
-                ("contentTertiary", ElsepagePalette.contentTertiary),
-                ("brand", ElsepagePalette.brand),
-                ("interactive", ElsepagePalette.interactive),
-                ("onInteractive", ElsepagePalette.onInteractive),
-            ] {
-                let color = token.resolve(dark: dark)
-                XCTAssertEqual(color.red, color.green, accuracy: 0.0001, "\(tokenName) red/green (\(scheme))")
-                XCTAssertEqual(color.green, color.blue, accuracy: 0.0001, "\(tokenName) green/blue (\(scheme))")
-            }
+            let ratio = WCAGContrast.ratio(
+                ElsepagePalette.interactive.resolve(dark: dark),
+                ElsepagePalette.accentSoft.resolve(dark: dark)
+            )
+            XCTAssertGreaterThanOrEqual(
+                ratio, WCAGContrast.bodyTextMinimum,
+                "interactive on accentSoft (\(dark ? "dark" : "light")) is \(ratio)"
+            )
         }
     }
 

@@ -106,6 +106,10 @@ extension ShapeStyle where Self == Color {
         color(from: ElsepagePalette.interactive)
     }
 
+    static var elsepageAccentSoft: Color {
+        color(from: ElsepagePalette.accentSoft)
+    }
+
     static var elsepageOnInteractive: Color {
         color(from: ElsepagePalette.onInteractive)
     }

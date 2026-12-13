@@ -26,6 +26,7 @@ enum ElsepageColor {
 
     // Interactive
     static let accent = Color.elsepageInteractive
+    static let accentSoft = Color.elsepageAccentSoft
     static let onAccent = Color.elsepageOnInteractive
     static let brand = Color.elsepageBrand
 

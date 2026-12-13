@@ -285,7 +285,7 @@ private final class ElsepageSplitBarHost: UIView {
             item.accessibilityIdentifier = "elsepage-tab-\(index)"
             return item
         }
-        tabBar.tintColor = UIColor(Color.elsepageTextPrimary)
+        tabBar.tintColor = UIColor(Color.elsepageInteractive)
         tabBar.unselectedItemTintColor = UIColor(Color.elsepageTextSecondary)
     }
 
@@ -434,12 +434,12 @@ private struct ElsepageMaterialTabBar: View {
         } label: {
             Image(systemName: tab.symbol)
                 .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(isSelected ? Color.elsepageTextPrimary : Color.elsepageTextSecondary)
+                .foregroundStyle(isSelected ? Color.elsepageInteractive : Color.elsepageTextSecondary)
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .background {
                     if isSelected {
                         Capsule()
-                            .fill(Color.primary.opacity(0.08))
+                            .fill(Color.elsepageAccentSoft)
                             .frame(width: 52, height: 36)
                     }
                 }

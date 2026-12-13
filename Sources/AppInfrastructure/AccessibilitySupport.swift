@@ -70,9 +70,9 @@ public enum ElsepagePalette {
         public func resolve(dark: Bool) -> PaletteRGB { dark ? self.dark : self.light }
     }
 
-    /// Page background.
+    /// Page background (Light: warm Swiss off-white #F6F5F2; Dark: native monochrome #0B0B0B).
     public static let background = ThemePair(
-        light: PaletteRGB(red: 0.949019608, green: 0.949019608, blue: 0.949019608),
+        light: PaletteRGB(red: 0.964705882, green: 0.960784314, blue: 0.949019608),
         dark: PaletteRGB(red: 0.043137255, green: 0.043137255, blue: 0.043137255)
     )
 
@@ -84,44 +84,50 @@ public enum ElsepagePalette {
 
     /// Secondary card and response surfaces nested inside the primary surface.
     public static let surfaceSecondary = ThemePair(
-        light: PaletteRGB(red: 0.968627451, green: 0.968627451, blue: 0.968627451),
+        light: PaletteRGB(red: 0.925490196, green: 0.917647059, blue: 0.894117647),
         dark: PaletteRGB(red: 0.133333333, green: 0.133333333, blue: 0.133333333)
     )
 
     /// Hairlines and outlines.
     public static let border = ThemePair(
-        light: PaletteRGB(red: 0.831372549, green: 0.831372549, blue: 0.831372549),
+        light: PaletteRGB(red: 0.862745098, green: 0.850980392, blue: 0.819607843),
         dark: PaletteRGB(red: 0.203921569, green: 0.203921569, blue: 0.203921569)
     )
 
     /// Primary reading and UI text.
     public static let contentPrimary = ThemePair(
-        light: PaletteRGB(red: 0.066666667, green: 0.066666667, blue: 0.066666667),
+        light: PaletteRGB(red: 0.078431373, green: 0.078431373, blue: 0.074509804),
         dark: PaletteRGB(red: 0.956862745, green: 0.956862745, blue: 0.956862745)
     )
 
     /// Secondary text and metadata.
     public static let contentSecondary = ThemePair(
-        light: PaletteRGB(red: 0.4, green: 0.4, blue: 0.4),
+        light: PaletteRGB(red: 0.364705882, green: 0.356862745, blue: 0.333333333),
         dark: PaletteRGB(red: 0.650980392, green: 0.650980392, blue: 0.650980392)
     )
 
-    /// Tertiary text and placeholders.
+    /// Tertiary text and placeholders (AA >= 4.5:1 on background, surface, and sepia).
     public static let contentTertiary = ThemePair(
-        light: PaletteRGB(red: 0.431372549, green: 0.431372549, blue: 0.431372549),
+        light: PaletteRGB(red: 0.403921569, green: 0.396078431, blue: 0.368627451),
         dark: PaletteRGB(red: 0.541176471, green: 0.541176471, blue: 0.541176471)
     )
 
-    /// Product identity and emphasis.
+    /// Product identity and emphasis (Light: deep indigo #234B5A; Dark: native monochrome).
     public static let brand = ThemePair(
-        light: PaletteRGB(red: 0.066666667, green: 0.066666667, blue: 0.066666667),
+        light: PaletteRGB(red: 0.137254902, green: 0.294117647, blue: 0.352941176),
         dark: PaletteRGB(red: 0.960784314, green: 0.960784314, blue: 0.960784314)
     )
 
     /// Interactive controls, links and primary buttons.
     public static let interactive = ThemePair(
-        light: PaletteRGB(red: 0.066666667, green: 0.066666667, blue: 0.066666667),
+        light: PaletteRGB(red: 0.137254902, green: 0.294117647, blue: 0.352941176),
         dark: PaletteRGB(red: 0.960784314, green: 0.960784314, blue: 0.960784314)
+    )
+
+    /// Soft tinted surface for subtle callout bands, linked memories, and pending prompts.
+    public static let accentSoft = ThemePair(
+        light: PaletteRGB(red: 0.909803922, green: 0.941176471, blue: 0.952941176),
+        dark: PaletteRGB(red: 0.133333333, green: 0.133333333, blue: 0.133333333)
     )
 
     /// Content drawn on an interactive fill.
