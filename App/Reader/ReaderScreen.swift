@@ -79,7 +79,7 @@ struct ReaderScreen: View {
                 .environment(\.colorScheme, readerColorScheme)
             }
         }
-        .animation(ElsepageTheme.Motion.quick, value: model.showsControls)
+        .animation(ElsepageMotion.interactive(reduceMotion: reduceMotion), value: model.showsControls)
         .animation(ElsepageTheme.Motion.moment(reduceMotion), value: model.isPrepared)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
@@ -591,48 +591,72 @@ private struct ReaderAnnotationsSheet: View {
         NavigationStack {
             Group {
                 if model.highlights.isEmpty && model.notes.isEmpty {
-                    ContentUnavailableView("还没有标注", systemImage: "highlighter", description: Text("选中文字即可添加高亮或批注。"))
-                } else {
-                    List(annotations) { annotation in
-                        Button { onSelect(annotation) } label: {
-                            HStack(alignment: .top, spacing: 10) {
-                                if let highlight = annotation.highlight {
-                                    Circle()
-                                        .fill(highlight.color.annotationColor)
-                                        .frame(width: 10, height: 10)
-                                        .padding(.top, 5)
-                                        .accessibilityHidden(true)
-                                } else {
-                                    Image(systemName: "note.text")
-                                        .font(.caption)
-                                        .foregroundStyle(Color.elsepageInteractive)
-                                        .frame(width: 10)
-                                        .padding(.top, 5)
-                                        .accessibilityHidden(true)
-                                }
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(annotation.locator.textHighlight ?? "原文位置")
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(3)
-                                    if let note = annotation.note {
-                                        Text(note.body)
-                                            .font(.subheadline)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(2)
-                                    }
-                                    Text(model.annotationLocationLabel(for: annotation.locator))
-                                        .font(.caption)
-                                        .foregroundStyle(.tertiary)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            // A11Y-02: excerpt + note + location read as one stop.
-                            .accessibilityElement(children: .combine)
-                        }
+                    VStack(spacing: 12) {
+                        Image(systemName: "highlighter")
+                            .font(.system(size: 26, weight: .ultraLight))
+                            .foregroundStyle(ElsepageColor.textTertiary)
+                            .accessibilityHidden(true)
+                        Text("还没有标注")
+                            .font(.system(.callout, design: .serif, weight: .medium))
+                            .foregroundStyle(ElsepageColor.textSecondary)
+                        Text("选中文字即可添加高亮或批注")
+                            .font(.footnote)
+                            .foregroundStyle(ElsepageColor.textTertiary)
                     }
-                    .listStyle(.insetGrouped)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 12) {
+                            ForEach(annotations) { annotation in
+                                Button { onSelect(annotation) } label: {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text(annotation.locator.textHighlight ?? "原文位置")
+                                            .font(.system(.subheadline, design: .serif))
+                                            .lineSpacing(4)
+                                            .foregroundStyle(ElsepageColor.textPrimary)
+                                            .multilineTextAlignment(.leading)
+                                            .lineLimit(3)
+                                        if let note = annotation.note {
+                                            Text(note.body)
+                                                .font(.subheadline)
+                                                .lineSpacing(4)
+                                                .foregroundStyle(ElsepageColor.textSecondary)
+                                                .multilineTextAlignment(.leading)
+                                                .lineLimit(2)
+                                        }
+                                        HStack(spacing: 6) {
+                                            if annotation.highlight == nil {
+                                                Image(systemName: "note.text")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(ElsepageColor.accent)
+                                                    .accessibilityHidden(true)
+                                            }
+                                            Text(model.annotationLocationLabel(for: annotation.locator))
+                                                .font(.caption.monospacedDigit())
+                                                .foregroundStyle(ElsepageColor.textTertiary)
+                                        }
+                                    }
+                                    .padding(.leading, 12)
+                                    .overlay(alignment: .leading) {
+                                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                            .fill(annotation.highlight?.color.annotationColor ?? ElsepageColor.accent)
+                                            .frame(width: 2.5)
+                                            .padding(.vertical, 2)
+                                    }
+                                    .padding(14)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .elsepageCardSurface(radius: 14)
+                                    // A11Y-02: excerpt + note + location read as one stop.
+                                    .accessibilityElement(children: .combine)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(ElsepageSpacing.page)
+                    }
                 }
             }
+            .background(ElsepageColor.canvas.ignoresSafeArea())
             .navigationTitle("标注")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
@@ -693,7 +717,7 @@ private struct ReaderAppearanceSheet: View {
                     HStack(spacing: 12) {
                         themeButton(.system, "自动", .gray)
                         themeButton(.light, "明亮", .white)
-                        themeButton(.sepia, "柔和", Color(red: 0.91, green: 0.83, blue: 0.66))
+                        themeButton(.sepia, "柔和", .elsepageReaderSepia)
                         themeButton(.dark, "深色", .black)
                     }
                     .frame(maxWidth: .infinity)

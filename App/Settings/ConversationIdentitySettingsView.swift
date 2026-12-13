@@ -60,18 +60,48 @@ struct ConversationIdentitySettingsView: View {
             }
 
             Section("预览") {
-                VStack(alignment: .leading, spacing: 16) {
-                    inlinePreview(
-                        name: normalized(userDisplayName, fallback: "我"),
-                        symbol: userAvatarSymbol,
-                        text: "这是一次阅读之后留下的想法。"
-                    )
-                    Divider()
-                    inlinePreview(
-                        name: normalized(assistantDisplayName, fallback: "页外"),
-                        symbol: assistantAvatarSymbol,
-                        text: "这是页外对这条记录的回应。"
-                    )
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: userAvatarSymbol)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ElsepageColor.textSecondary)
+                            Text(normalized(userDisplayName, fallback: "我"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ElsepageColor.textPrimary)
+                        }
+                        Text("这是一次阅读之后留下的想法。")
+                            .font(.subheadline)
+                            .lineSpacing(4)
+                            .foregroundStyle(ElsepageColor.textPrimary)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .elsepageCardSurface(radius: 12)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: assistantAvatarSymbol)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ElsepageColor.accent)
+                            Text(normalized(assistantDisplayName, fallback: "页外"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(ElsepageColor.accent)
+                        }
+                        Text("这是页外对这条记录的回应。")
+                            .font(.subheadline)
+                            .lineSpacing(4)
+                            .foregroundStyle(ElsepageColor.textPrimary)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ElsepageColor.surfaceSecondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(ElsepageColor.accent)
+                            .frame(height: 2.5)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .padding(.vertical, 4)
             }
@@ -87,18 +117,6 @@ struct ConversationIdentitySettingsView: View {
         }
         .navigationTitle("对话身份")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func inlinePreview(name: String, symbol: String, text: String) -> some View {
-        (
-            Text(Image(systemName: symbol))
-            + Text("  \(name)：")
-                .fontWeight(.semibold)
-            + Text(" \(text)")
-        )
-        .font(.body)
-        .foregroundStyle(Color.primary)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func normalized(_ value: String, fallback: String) -> String {

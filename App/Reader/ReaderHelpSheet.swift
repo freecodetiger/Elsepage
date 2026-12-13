@@ -148,21 +148,30 @@ struct ReaderHelpSheet: View {
     private var quoteCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("选中原文")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .font(.caption2.weight(.medium))
+                .tracking(0.6)
+                .foregroundStyle(ElsepageColor.textTertiary)
             Text(model.selectedText)
                 .font(.system(.subheadline, design: .serif))
-                .foregroundStyle(.primary)
+                .lineSpacing(4)
+                .foregroundStyle(ElsepageColor.textPrimary)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("回答只使用这段原文和你已经读过的部分。")
+            Text("仅结合这段原文与已读进度作答")
                 .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(ElsepageColor.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.leading, 12)
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .fill(ElsepageColor.accent)
+                .frame(width: 2.5)
+                .padding(.vertical, 2)
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(14)
+        .elsepageCardSurface(radius: 14)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("选中原文：\(model.selectedText)")
     }
@@ -214,11 +223,15 @@ struct ReaderHelpSheet: View {
                 Image(systemName: "arrow.right")
                     .font(.caption.weight(.semibold))
             }
-            .font(.subheadline.weight(.semibold))
+            .font(.subheadline.weight(.medium))
             .padding(.horizontal, 14)
             .frame(minHeight: 48)
-            .foregroundStyle(Color.elsepageInteractive)
-            .background(Color.elsepageInteractive.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .foregroundStyle(ElsepageColor.accent)
+            .background(ElsepageColor.accentSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(ElsepageColor.accent.opacity(0.2), lineWidth: ElsepageBorder.hairline)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityHint("向 AI 解释当前选中的文字")

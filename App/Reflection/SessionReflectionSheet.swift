@@ -1083,6 +1083,7 @@ struct SessionReflectionSheet: View {
                         }
                         .padding(ElsepageSpacing.page)
                     }
+                    .scrollDismissesKeyboard(.interactively)
                     .background(ElsepageColor.canvas)
                     Rectangle()
                         .fill(ElsepageColor.border)

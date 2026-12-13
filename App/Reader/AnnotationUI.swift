@@ -222,9 +222,7 @@ struct SelectionToolbar: View {
         .foregroundStyle(ElsepageColor.textPrimary)
         .padding(.horizontal, ElsepageSpacing.sm)
         .padding(.vertical, ElsepageSpacing.xxs)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.primary.opacity(0.08)))
-        .shadow(color: .black.opacity(0.14), radius: 16, y: 7)
+        .elsepageFloatingGlass(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("标注工具")
     }

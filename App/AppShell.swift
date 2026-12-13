@@ -57,7 +57,13 @@ struct AppShell: View {
             .tabItem { Label(AppTab.mind.title, systemImage: AppTab.mind.symbol) }
             .tag(AppTab.mind)
 
-            MyMindView(model: myMind, settings: settings, achievements: achievements) { book, locator in
+            MyMindView(
+                model: myMind,
+                settings: settings,
+                achievements: achievements,
+                bookCover: { library.cover(for: $0) },
+                loadBookCover: { await library.loadCover(for: $0) }
+            ) { book, locator in
                 readerDestination = .init(book: book, locator: locator)
             }
             .toolbar(.hidden, for: .tabBar)
@@ -223,6 +229,7 @@ private final class ElsepageSplitBarHost: UIView {
     /// Reports the compose button's window frame so the shelf's drag gesture
     /// can resolve a drop on it. Fires from layout, not from a view update.
     var onComposeFrameChange: ((CGRect) -> Void)?
+    private lazy var tabBarLeading = tabBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 0)
     private lazy var tabBarTrailing = tabBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -64)
 
     override init(frame: CGRect) {
@@ -236,7 +243,7 @@ private final class ElsepageSplitBarHost: UIView {
         tabBar.translatesAutoresizingMaskIntoConstraints = false
         addSubview(tabBar)
         NSLayoutConstraint.activate([
-            tabBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            tabBarLeading,
             tabBarTrailing,
             tabBar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
         ])
@@ -273,6 +280,26 @@ private final class ElsepageSplitBarHost: UIView {
         guard showsCompose != shows else { return }
         showsCompose = shows
         composeButton.isHidden = !shows
+        // Keep the tab bar capsule width constant (width - 64pt) across tabs,
+        // shifting smoothly to exact horizontal center (+32 / -32) when the
+        // shelf-only compose orb is hidden.
+        tabBarLeading.constant = shows ? 0 : 32
+        tabBarTrailing.constant = shows ? -64 : -32
+        let updateLayout = {
+            self.layoutIfNeeded()
+        }
+        if window != nil, !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(
+                withDuration: 0.24,
+                delay: 0,
+                usingSpringWithDamping: 0.92,
+                initialSpringVelocity: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction],
+                animations: updateLayout
+            )
+        } else {
+            updateLayout()
+        }
         if shows {
             setNeedsLayout()
             tabBar.setNeedsLayout()
@@ -409,6 +436,11 @@ private struct ElsepageMaterialTabBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            if !showsCompose {
+                Color.clear
+                    .frame(width: 28, height: 56)
+                    .accessibilityHidden(true)
+            }
             HStack(spacing: 0) {
                 tabButton(.library)
                 tabButton(.mind)
@@ -434,7 +466,7 @@ private struct ElsepageMaterialTabBar: View {
                 }
             } else {
                 Color.clear
-                    .frame(width: 56, height: 56)
+                    .frame(width: 28, height: 56)
                     .accessibilityHidden(true)
                     .onAppear { onTrashFrameChange(.zero) }
             }

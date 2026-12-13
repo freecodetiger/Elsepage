@@ -7,6 +7,7 @@ import ReaderAgent
 import ReaderCore
 import ReflectionCore
 import SwiftUI
+import UIKit
 
 /// 「我的大脑」(docs/brain.md §14): Thoughts / Questions / Memories 三分区。
 /// Thoughts and Questions live in the Brain store and are editable (never
@@ -16,6 +17,8 @@ struct MyMindView: View {
     @Bindable var model: MyMindModel
     @Bindable var settings: SettingsRootModel
     @Bindable var achievements: AchievementModel
+    let bookCover: (Book) -> UIImage?
+    let loadBookCover: (Book) async -> Void
     let openSource: (Book, BookLocator) -> Void
 
     @State private var expandedMemoryID: BrainItemID?
@@ -24,6 +27,8 @@ struct MyMindView: View {
     @State private var editText = ""
     @State private var showsSettings = false
     @State private var showsAchievements = false
+    @State private var showsSearch = false
+    @State private var searchText = ""
     @State private var showsRetiredMemories = false
     @State private var evidenceByMemory: [BrainItemID: MemoryEvidence] = [:]
     @State private var selectedThought: Thought?
@@ -51,19 +56,56 @@ struct MyMindView: View {
         model.memories.isEmpty && !model.hasBrainItems
     }
 
+    private var normalizedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filteredThoughts: [Thought] {
+        guard !normalizedQuery.isEmpty else { return model.thoughts }
+        return model.thoughts.filter {
+            $0.title.localizedCaseInsensitiveContains(normalizedQuery)
+                || $0.statement.localizedCaseInsensitiveContains(normalizedQuery)
+        }
+    }
+
+    private var filteredQuestions: [Question] {
+        guard !normalizedQuery.isEmpty else { return model.questions }
+        return model.questions.filter {
+            $0.question.localizedCaseInsensitiveContains(normalizedQuery)
+        }
+    }
+
+    private var filteredActiveMemories: [BrainMemory] {
+        guard !normalizedQuery.isEmpty else { return model.activeMemories }
+        return model.activeMemories.filter {
+            $0.content.localizedCaseInsensitiveContains(normalizedQuery)
+        }
+    }
+
+    private var filteredRetiredMemories: [BrainMemory] {
+        guard !normalizedQuery.isEmpty else { return model.retiredMemories }
+        return model.retiredMemories.filter {
+            $0.content.localizedCaseInsensitiveContains(normalizedQuery)
+        }
+    }
+
     private var totalActiveCount: Int {
-        model.thoughts.count + model.questions.count + model.activeMemories.count
+        filteredThoughts.count + filteredQuestions.count + filteredActiveMemories.count
     }
 
     init(
         model: MyMindModel,
         settings: SettingsRootModel,
         achievements: AchievementModel,
+        bookCover: @escaping (Book) -> UIImage? = { _ in nil },
+        loadBookCover: @escaping (Book) async -> Void = { _ in },
         openSource: @escaping (Book, BookLocator) -> Void
     ) {
         self.model = model
         self.settings = settings
         self.achievements = achievements
+        self.bookCover = bookCover
+        self.loadBookCover = loadBookCover
         self.openSource = openSource
     }
 
@@ -123,22 +165,51 @@ struct MyMindView: View {
 
     private var floatingControls: some View {
         HStack(spacing: ElsepageSpacing.sm) {
-            ElsepageFloatingGlassButton(systemName: "rosette", accessibilityLabel: "成就") {
-                showsAchievements = true
-            }
-            .overlay(alignment: .topTrailing) {
-                if !achievements.unlocked.isEmpty {
-                    Circle()
-                        .fill(ElsepageColor.accent)
-                        .frame(width: 6, height: 6)
-                        .offset(x: -9, y: 9)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+            if showsSearch {
+                ElsepageSearchField(
+                    text: $searchText,
+                    prompt: "搜索看法、问题或记忆",
+                    autoFocus: true,
+                    showsBackground: false
+                )
+                .elsepageFloatingGlass(Capsule())
+
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        showsSearch = false
+                        searchText = ""
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .frame(width: ElsepageSpacing.touchTarget, height: ElsepageSpacing.touchTarget)
+                        .contentShape(Circle())
                 }
-            }
-            Spacer(minLength: 0)
-            ElsepageFloatingGlassButton(systemName: "gearshape", accessibilityLabel: "设置") {
-                showsSettings = true
+                .buttonStyle(.plain)
+                .elsepageFloatingGlass(Circle())
+                .accessibilityLabel("结束搜索")
+            } else {
+                ElsepageFloatingGlassButton(systemName: "magnifyingglass", accessibilityLabel: "搜索") {
+                    withAnimation(.snappy(duration: 0.2)) { showsSearch = true }
+                }
+                Spacer(minLength: 0)
+                ElsepageFloatingGlassButton(systemName: "rosette", accessibilityLabel: "成就") {
+                    showsAchievements = true
+                }
+                .overlay(alignment: .topTrailing) {
+                    if !achievements.unlocked.isEmpty {
+                        Circle()
+                            .fill(ElsepageColor.accent)
+                            .frame(width: 6, height: 6)
+                            .offset(x: -9, y: 9)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                ElsepageFloatingGlassButton(systemName: "gearshape", accessibilityLabel: "设置") {
+                    showsSettings = true
+                }
             }
         }
         .padding(.horizontal, ElsepageSpacing.page)
@@ -164,8 +235,8 @@ struct MyMindView: View {
         Group {
             if let thought = editingThought {
                 BrainItemEditorSheet(
-                    title: "修改这个想法",
-                    textTitle: "想法",
+                    title: "修改这个看法",
+                    textTitle: "看法",
                     initialText: thought.statement,
                     secondaryTitle: "标题",
                     initialSecondaryText: thought.title,
@@ -250,9 +321,9 @@ struct MyMindView: View {
     private var facetStrip: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                facetTab(.thoughts, title: "想法", count: model.thoughts.count)
-                facetTab(.questions, title: "问题", count: model.questions.count)
-                facetTab(.memories, title: "记忆", count: model.activeMemories.count)
+                facetTab(.thoughts, title: "看法", count: filteredThoughts.count)
+                facetTab(.questions, title: "问题", count: filteredQuestions.count)
+                facetTab(.memories, title: "记忆", count: filteredActiveMemories.count)
             }
             Rectangle()
                 .fill(ElsepageColor.border)
@@ -322,9 +393,11 @@ struct MyMindView: View {
                 title: "还没有成形的看法",
                 hint: "读后的反复思索，会在这里慢慢清晰"
             )
+        } else if filteredThoughts.isEmpty {
+            searchEmptyState
         } else {
             VStack(spacing: 12) {
-                ForEach(model.thoughts, id: \.id) { thought in
+                ForEach(filteredThoughts, id: \.id) { thought in
                     MindThoughtCard(thought: thought) {
                         Haptics.cardExpanded()
                         selectedThought = thought
@@ -343,9 +416,11 @@ struct MyMindView: View {
                 title: "还没有留存的问题",
                 hint: "阅读中悬而未决的疑问，会停在这里"
             )
+        } else if filteredQuestions.isEmpty {
+            searchEmptyState
         } else {
             VStack(spacing: 12) {
-                ForEach(model.questions, id: \.id) { question in
+                ForEach(filteredQuestions, id: \.id) { question in
                     MindQuestionCard(question: question) {
                         Haptics.cardExpanded()
                         selectedQuestion = question
@@ -364,17 +439,19 @@ struct MyMindView: View {
                 title: "还没有长期记忆",
                 hint: "经你确认的观点与偏好，会在这里沉淀"
             )
+        } else if filteredActiveMemories.isEmpty && filteredRetiredMemories.isEmpty {
+            searchEmptyState
         } else {
             VStack(alignment: .leading, spacing: 20) {
-                if !model.activeMemories.isEmpty {
+                if !filteredActiveMemories.isEmpty {
                     VStack(spacing: 12) {
-                        ForEach(model.activeMemories, id: \.id) { memory in
+                        ForEach(filteredActiveMemories, id: \.id) { memory in
                             row(for: memory)
                         }
                     }
                 }
 
-                if !model.retiredMemories.isEmpty {
+                if !filteredRetiredMemories.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Button {
                             withAnimation(ElsepageMotion.interactive(reduceMotion: reduceMotion)) {
@@ -385,7 +462,7 @@ struct MyMindView: View {
                                 Text("已失效")
                                     .font(.footnote.weight(.medium))
                                     .foregroundStyle(ElsepageColor.textSecondary)
-                                Text(String(format: "%02d", model.retiredMemories.count))
+                                Text(String(format: "%02d", filteredRetiredMemories.count))
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(ElsepageColor.textTertiary)
                                 Spacer(minLength: 8)
@@ -397,11 +474,11 @@ struct MyMindView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("已失效记忆 \(model.retiredMemories.count) 条")
+                        .accessibilityLabel("已失效记忆 \(filteredRetiredMemories.count) 条")
 
                         if showsRetiredMemories {
                             VStack(spacing: 10) {
-                                ForEach(model.retiredMemories, id: \.id) { memory in
+                                ForEach(filteredRetiredMemories, id: \.id) { memory in
                                     row(for: memory)
                                 }
                             }
@@ -411,6 +488,22 @@ struct MyMindView: View {
                 }
             }
         }
+    }
+
+    private var searchEmptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 26, weight: .ultraLight))
+                .foregroundStyle(ElsepageColor.textTertiary)
+                .accessibilityHidden(true)
+            Text("没有找到与「\(normalizedQuery)」相关的内容")
+                .font(.subheadline)
+                .foregroundStyle(ElsepageColor.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 88)
+        .padding(.horizontal, 24)
     }
 
     private func facetEmptyState(symbol: String, title: String, hint: String) -> some View {
@@ -494,6 +587,8 @@ struct MyMindView: View {
     private func brainThoughtDestination(_ thought: Thought) -> some View {
         BrainThoughtDetailView(
             thought: thought,
+            bookCover: bookCover,
+            loadBookCover: loadBookCover,
             evidenceLoader: { await model.brainEvidence(for: .thought(thought)) },
             revisionsLoader: { await model.brainRevisions(for: .thought(thought)) },
             contextLoader: { evidence in
@@ -523,6 +618,8 @@ struct MyMindView: View {
         let answerCandidates = model.thoughts.filter { $0.stage != .archived }
         return BrainQuestionDetailView(
             question: question,
+            bookCover: bookCover,
+            loadBookCover: loadBookCover,
             evidenceLoader: { await model.brainEvidence(for: .question(question)) },
             contextLoader: { evidence in
                 await model.brainEvidenceContext(for: evidence).map {
@@ -552,6 +649,8 @@ struct MyMindView: View {
             memory: memory,
             isExpanded: expandedMemoryID == memory.id,
             evidence: evidenceByMemory[memory.id],
+            bookCover: bookCover,
+            loadBookCover: loadBookCover,
             onToggleEvidence: { toggleEvidence(memory) },
             onAccurate: { Task { await model.confirm(memory) } },
             onInaccurate: { Task { await model.markInaccurate(memory) } },
@@ -678,7 +777,7 @@ private struct MindThoughtCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("打开想法详情")
+        .accessibilityHint("打开看法详情")
     }
 }
 
@@ -743,6 +842,8 @@ private struct MemoryRow: View {
     let memory: BrainMemory
     let isExpanded: Bool
     let evidence: MemoryEvidence?
+    let bookCover: (Book) -> UIImage?
+    let loadBookCover: (Book) async -> Void
     let onToggleEvidence: () -> Void
     let onAccurate: () -> Void
     let onInaccurate: () -> Void
@@ -890,36 +991,53 @@ private struct MemoryRow: View {
 
     @ViewBuilder private var evidenceBlock: some View {
         if let evidence {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(evidence.reflectionText)
-                    .font(.system(.subheadline, design: .serif))
-                    .lineSpacing(4)
-                    .foregroundStyle(ElsepageColor.textSecondary)
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let locator = evidence.locator, let book = evidence.book {
-                    Button {
-                        openSource(book, locator)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("回到《\(book.title)》")
-                                .font(.footnote.weight(.medium))
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 10, weight: .semibold))
-                        }
-                        .foregroundStyle(ElsepageColor.accent)
-                        .frame(minHeight: ElsepageSpacing.touchTarget)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+            HStack(alignment: .top, spacing: 12) {
+                if let book = evidence.book {
+                    ElsepageBookCover(
+                        image: bookCover(book),
+                        title: book.title,
+                        author: nil,
+                        seed: book.id.hashValue,
+                        showsShadow: true,
+                        width: 28,
+                        cornerRadius: 2.5
+                    )
+                    .task(id: book.id) { await loadBookCover(book) }
                 }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(evidence.reflectionText)
+                        .font(.system(.subheadline, design: .serif))
+                        .lineSpacing(4)
+                        .foregroundStyle(ElsepageColor.textSecondary)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let locator = evidence.locator, let book = evidence.book {
+                        Button {
+                            openSource(book, locator)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("回到《\(book.title)》")
+                                    .font(.footnote.weight(.medium))
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(ElsepageColor.accent)
+                            .frame(minHeight: ElsepageSpacing.touchTarget, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.leading, 12)
+            .padding(.leading, evidence.book == nil ? 12 : 0)
             .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(ElsepageColor.accent.opacity(0.75))
-                    .frame(width: 2.5)
-                    .padding(.vertical, 2)
+                if evidence.book == nil {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(ElsepageColor.accent.opacity(0.75))
+                        .frame(width: 2.5)
+                        .padding(.vertical, 2)
+                }
             }
         } else {
             Text("暂无可回溯的来源依据")
@@ -974,6 +1092,8 @@ private func brainStateLabel(_ state: QuestionState) -> String {
 /// confirmed thought as an active Memory via `derivedMemory`).
 private struct BrainThoughtDetailView: View {
     let thought: Thought
+    let bookCover: (Book) -> UIImage?
+    let loadBookCover: (Book) async -> Void
     let evidenceLoader: () async -> [BrainEvidence]
     let revisionsLoader: () async -> [BrainItemRevision]
     let contextLoader: (BrainEvidence) async -> MemoryEvidence?
@@ -1028,6 +1148,8 @@ private struct BrainThoughtDetailView: View {
                     heading: "来自我的阅读",
                     evidence: evidence,
                     contexts: contexts,
+                    bookCover: bookCover,
+                    loadBookCover: loadBookCover,
                     openSource: openSource
                 )
             }
@@ -1057,7 +1179,7 @@ private struct BrainThoughtDetailView: View {
                 .accessibilityLabel("更多操作")
             }
         }
-        .confirmationDialog("删除这个想法？", isPresented: $showsDelete, titleVisibility: .visible) {
+        .confirmationDialog("删除这个看法？", isPresented: $showsDelete, titleVisibility: .visible) {
             Button("删除", role: .destructive, action: onDelete)
             Button("取消", role: .cancel) {}
         } message: {
@@ -1142,6 +1264,8 @@ private struct BrainRevisionSection: View {
 /// via an `addresses` relation.
 private struct BrainQuestionDetailView: View {
     let question: Question
+    let bookCover: (Book) -> UIImage?
+    let loadBookCover: (Book) async -> Void
     let evidenceLoader: () async -> [BrainEvidence]
     let contextLoader: (BrainEvidence) async -> MemoryEvidence?
     let openSource: (Book, BookLocator) -> Void
@@ -1195,6 +1319,8 @@ private struct BrainQuestionDetailView: View {
                     heading: "它从哪里来",
                     evidence: evidence,
                     contexts: contexts,
+                    bookCover: bookCover,
+                    loadBookCover: loadBookCover,
                     openSource: openSource
                 )
             }
@@ -1254,6 +1380,8 @@ private struct BrainEvidenceSection: View {
     let heading: String
     let evidence: [BrainEvidence]
     let contexts: [String: MemoryEvidence]
+    let bookCover: (Book) -> UIImage?
+    let loadBookCover: (Book) async -> Void
     let openSource: (Book, BookLocator) -> Void
 
     var body: some View {
@@ -1283,51 +1411,69 @@ private struct BrainEvidenceSection: View {
     private func evidenceRow(_ row: BrainEvidence) -> some View {
         let key = brainEvidenceKey(row.source)
         if let context = contexts[key] {
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(context.reflectionText)
-                        .font(.system(.subheadline, design: .serif))
-                        .lineSpacing(4)
-                        .foregroundStyle(ElsepageColor.textPrimary)
-                        .lineLimit(4)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 8) {
-                        if let book = context.book {
-                            Text("《\(book.title)》")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(ElsepageColor.textSecondary)
-                        }
-                        Text(brainRelationLabel(row.relation))
-                            .font(.caption)
-                            .foregroundStyle(ElsepageColor.textTertiary)
-                    }
+            HStack(alignment: .top, spacing: 12) {
+                if let book = context.book {
+                    ElsepageBookCover(
+                        image: bookCover(book),
+                        title: book.title,
+                        author: nil,
+                        seed: book.id.hashValue,
+                        showsShadow: true,
+                        width: 30,
+                        cornerRadius: 3
+                    )
+                    .task(id: book.id) { await loadBookCover(book) }
                 }
-                .accessibilityElement(children: .combine)
 
-                if let book = context.book, let locator = context.locator {
-                    Button {
-                        openSource(book, locator)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("回看原文")
-                                .font(.caption.weight(.medium))
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 9, weight: .semibold))
+                VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(context.reflectionText)
+                            .font(.system(.subheadline, design: .serif))
+                            .lineSpacing(4)
+                            .foregroundStyle(ElsepageColor.textPrimary)
+                            .lineLimit(4)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            if let book = context.book {
+                                Text("《\(book.title)》")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(ElsepageColor.textSecondary)
+                            }
+                            Text(brainRelationLabel(row.relation))
+                                .font(.caption)
+                                .foregroundStyle(ElsepageColor.textTertiary)
                         }
-                        .foregroundStyle(ElsepageColor.accent)
-                        .frame(minHeight: ElsepageSpacing.touchTarget, alignment: .leading)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("回到《\(book.title)》原文位置")
+                    .accessibilityElement(children: .combine)
+
+                    if let book = context.book, let locator = context.locator {
+                        Button {
+                            openSource(book, locator)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("回看原文")
+                                    .font(.caption.weight(.medium))
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .foregroundStyle(ElsepageColor.accent)
+                            .frame(minHeight: ElsepageSpacing.touchTarget, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("回到《\(book.title)》原文位置")
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.leading, 12)
+            .padding(.leading, context.book == nil ? 12 : 0)
             .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(ElsepageColor.accent.opacity(0.75))
-                    .frame(width: 2.5)
-                    .padding(.vertical, 2)
+                if context.book == nil {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(ElsepageColor.accent.opacity(0.75))
+                        .frame(width: 2.5)
+                        .padding(.vertical, 2)
+                }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)

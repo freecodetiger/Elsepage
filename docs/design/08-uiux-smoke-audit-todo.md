@@ -48,13 +48,13 @@
 
 ## Batch P1 — 导航对称性、阅读器/反思体验统一与设置预览修正
 
-- [ ] **P1-1｜修复非书架页底部 TabBar 左偏不对称**
+- [x] **P1-1｜修复非书架页底部 TabBar 左偏不对称**
   - 文件：`App/AppShell.swift`
   - 动作：`NativeSplitTabBar` 与 `ElsepageMaterialTabBar` 在 `showsCompose == false` 时平滑收缩右侧 64pt 预留位并居中对称，消除「想法」与「我的」页底部右偏空洞。
-- [ ] **P1-2｜消除「想法 Tab」与「我的 → 想法」术语重名**
+- [x] **P1-2｜消除「想法 Tab」与「我的 → 想法」术语重名**
   - 文件：`App/MyMind/MyMindView.swift`
   - 动作：「我的」页第一分区标签由「想法」明确为「看法」（Tab 2「想法」= 单次阅读记录流；「我的 → 看法」= 跨书沉淀演化出的长期观点），并保持编辑弹窗与无障碍语义一致。
-- [ ] **P1-3｜统一阅读器浮层、选区工具栏、问 AI 与标注列表视觉**
+- [x] **P1-3｜统一阅读器浮层、选区工具栏、问 AI 与标注列表视觉**
   - 文件：`App/Reader/ReaderScreen.swift`、`App/Reader/AnnotationUI.swift`、`App/Reader/ReaderHelpSheet.swift`、`App/Reflection/SessionReflectionSheet.swift`
   - 动作：
     - 柔和主题色块改为 `Color.elsepageReaderSepia`，阅读器显隐动画适配 `reduceMotion`；
@@ -62,13 +62,13 @@
     - `ReaderHelpSheet` 引用卡与操作区升级瑞士卡片（`ElsepageColor.surface` + `0.5pt` hairline + `ElsepageColor.accentSoft` + 左侧 `2.5pt` 强调条）；
     - `ReaderAnnotationsSheet` 升级暖纸画布与瑞士卡片排版；
     - `SessionReflectionSheet` 草稿页 `ScrollView` 增加 `.scrollDismissesKeyboard(.interactively)`。
-- [ ] **P1-4｜修复「对话身份」设置预览与真实界面不符**
+- [x] **P1-4｜修复「对话身份」设置预览与真实界面不符**
   - 文件：`App/Settings/ConversationIdentitySettingsView.swift`
   - 动作：预览区改用与 `ReflectionConversationView` 一致的瑞士白色用户卡 + `surfaceSecondary` 2.5pt 顶条 AI 回应卡。
-- [ ] **P1-5｜成就 Toast 顶角悬浮避让、玻璃材质统一与 Reduce Motion 修复**
+- [x] **P1-5｜成就 Toast 顶角悬浮避让、玻璃材质统一与 Reduce Motion 修复**
   - 文件：`App/Achievement/AchievementToast.swift`
   - 动作：增加顶部避让间距避免遮挡 44pt 悬浮圆钮；升级 `elsepageFloatingGlass` + `ElsepageColor.accentSoft` 图标底；外层转场与动画适配 `reduceMotion`。
-- [ ] **P1-6｜「我的」页检索能力与来源书封视觉锚点**
+- [x] **P1-6｜「我的」页检索能力与来源书封视觉锚点**
   - 文件：`App/MyMind/MyMindView.swift`、`App/AppShell.swift`
   - 动作：为 `MyMindView` 透传书封查询与加载回调，在记忆来源与详情证据卡附带缩略书封锚点，并在顶角提供轻量悬浮搜索（支持按内容检索看法 / 问题 / 记忆）。
 

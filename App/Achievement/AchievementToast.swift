@@ -14,31 +14,27 @@ struct AchievementToast: View {
         HStack(spacing: 12) {
             icon
                 .font(.title3)
-                .foregroundStyle(Color.elsepageInteractive)
+                .foregroundStyle(ElsepageColor.accent)
                 .frame(width: 36, height: 36)
-                .background(Color.elsepageInteractive.opacity(0.12), in: Circle())
+                .background(ElsepageColor.accentSoft, in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("解锁成就").font(.caption2).foregroundStyle(.secondary)
-                Text(achievement.title).font(.subheadline.weight(.semibold))
-                Text(achievement.blurb).font(.caption).foregroundStyle(.secondary)
+                Text("解锁成就").font(.caption2).foregroundStyle(ElsepageColor.textTertiary)
+                Text(achievement.title).font(.subheadline.weight(.semibold)).foregroundStyle(ElsepageColor.textPrimary)
+                Text(achievement.blurb).font(.caption).foregroundStyle(ElsepageColor.textSecondary)
             }
             Spacer(minLength: 8)
             Button(action: onDismiss) {
-                Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(ElsepageColor.textTertiary)
             }
+            .buttonStyle(.plain)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
             .accessibilityLabel("关闭")
         }
-        .padding(ElsepageTheme.Spacing.medium)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ElsepageTheme.Radius.large, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: ElsepageTheme.Radius.large, style: .continuous)
-                .stroke(Color.primary.opacity(0.06))
-        }
-        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
-        .padding(.horizontal, ElsepageTheme.Spacing.page)
+        .padding(14)
+        .elsepageFloatingGlass(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, ElsepageSpacing.page)
         .contentShape(Rectangle())
         .onTapGesture { onDismiss() }
         .onAppear { appeared = true }
@@ -64,6 +60,7 @@ struct AchievementToast: View {
 /// Renders the pending unlock as a top banner with a single success haptic.
 /// Applied at every container where an unlock can fire (AppShell, reflection sheet, archive).
 struct AchievementToastOverlay: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let achievements: AchievementModel?
 
     func body(content: Content) -> some View {
@@ -71,11 +68,12 @@ struct AchievementToastOverlay: ViewModifier {
             if let record = achievements?.pendingUnlock,
                let definition = Achievement.all.first(where: { $0.id == record.id }) {
                 AchievementToast(achievement: definition) { achievements?.dismissPending() }
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .padding(.top, 56)
+                    .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
                     .onAppear { present(record) }
             }
         }
-        .animation(.snappy(duration: 0.25), value: achievements?.pendingUnlock?.id)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: achievements?.pendingUnlock?.id)
     }
 
     @MainActor
