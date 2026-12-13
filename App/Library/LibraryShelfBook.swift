@@ -162,9 +162,17 @@ struct LibraryShelfBook: View {
 
         ZStack {
             if projection.spineWidth >= 1 {
-                spine(width: projection.spineWidth, depth: projection.depth)
-                    .opacity(min(1, projection.spineWidth / 5.5))
-                    .offset(x: projection.spineOffset)
+                if facesLeft {
+                    // Physically accurate: turning a book leftward exposes its right-side
+                    // fore-edge (front board + recessed stacked pages + back board), never a fake spine.
+                    foreEdge(width: projection.spineWidth, depth: projection.depth)
+                        .opacity(min(1, projection.spineWidth / 5.5))
+                        .offset(x: projection.spineOffset)
+                } else {
+                    spine(width: projection.spineWidth, depth: projection.depth)
+                        .opacity(min(1, projection.spineWidth / 5.5))
+                        .offset(x: projection.spineOffset)
+                }
             }
 
             cover(depth: projection.depth, isFarEdge: turn >= 84)
@@ -207,9 +215,8 @@ struct LibraryShelfBook: View {
                 .overlay(board.fill(Color.black.opacity(facesLeft ? 0.16 : 0.36)))
                 .frame(width: coverWidth, height: height)
         } else {
-            let edgeWidth = min(4.2, coverWidth * 0.026)
             let grooveWidth = min(12, coverWidth * 0.068)
-            let coverShade = 0.05 + (facesLeft ? 0.10 : 0.32) * Double(depth)
+            let coverShade = 0.05 + (facesLeft ? 0.12 : 0.32) * Double(depth)
             let topLeftSheen = 0.09 * (1 - Double(depth) * 0.65)
 
             ElsepageBookCover(
@@ -228,16 +235,7 @@ struct LibraryShelfBook: View {
                     .opacity(image == nil ? 0.55 : 0.30)
                     .allowsHitTesting(false)
             }
-            // Warm archival page block along the fore-edge with board overhang & striations.
-            .overlay(alignment: .trailing) {
-                if depth < 0.78 {
-                    pageBlockEdge(width: edgeWidth)
-                        .padding(.vertical, 2.4)
-                        .padding(.trailing, 0.8)
-                        .opacity(max(0, 1 - Double(depth) * 1.25))
-                }
-            }
-            // Hardcover French groove (hinge valley + raised specular ridge along the spine seam).
+            // Hardcover French groove (hinge valley + raised specular ridge along the left spine seam).
             .overlay(alignment: .leading) {
                 LinearGradient(
                     stops: [
@@ -292,30 +290,98 @@ struct LibraryShelfBook: View {
         }
     }
 
-    /// Warm cream multi-page fore-edge with fine paper striations and inner board lip shadow.
-    private func pageBlockEdge(width: CGFloat) -> some View {
-        ZStack(alignment: .leading) {
-            LinearGradient(
-                stops: [
-                    .init(color: Color(red: 0.76, green: 0.73, blue: 0.67), location: 0.00),
-                    .init(color: Color(red: 0.96, green: 0.94, blue: 0.90), location: 0.22),
-                    .init(color: Color(red: 0.85, green: 0.82, blue: 0.76), location: 0.46),
-                    .init(color: Color(red: 0.95, green: 0.93, blue: 0.88), location: 0.68),
-                    .init(color: Color(red: 0.80, green: 0.77, blue: 0.71), location: 0.88),
-                    .init(color: Color(red: 0.66, green: 0.63, blue: 0.58), location: 1.00)
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            LinearGradient(
-                colors: [.black.opacity(0.24), .clear],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .frame(width: max(1, width * 0.35))
+    /// Real physical fore-edge exposed only as the book pivots to the left:
+    /// front hardcover board lip + recessed warm/nocturnal stacked paper pages
+    /// (inset vertically for authentic board overhang) + back hardcover board lip.
+    private func foreEdge(width: CGFloat, depth: CGFloat) -> some View {
+        let boardBase = bindingColor.map { Color(uiColor: $0) }
+            ?? ElsepageBookCoverMetrics.palette(seed: seed).first
+            ?? .secondary
+        let isDark = colorScheme == .dark
+        let boardLip = min(2.4, max(1.0, width * 0.12))
+        let pageWidth = max(0, width - boardLip * 2)
+        let overhangInset: CGFloat = min(3.2, height * 0.012)
+
+        // Low-glare archival paper tones: warm parchment-stone in Light, muted dark paper in Dark.
+        let paperHigh = isDark
+            ? Color(red: 0.30, green: 0.29, blue: 0.27)
+            : Color(red: 0.89, green: 0.86, blue: 0.80)
+        let paperMid = isDark
+            ? Color(red: 0.23, green: 0.22, blue: 0.20)
+            : Color(red: 0.80, green: 0.76, blue: 0.70)
+        let paperLow = isDark
+            ? Color(red: 0.16, green: 0.15, blue: 0.14)
+            : Color(red: 0.70, green: 0.66, blue: 0.60)
+
+        return HStack(spacing: 0) {
+            // Front hardcover board edge (left side of fore-edge, meets front cover).
+            Rectangle()
+                .fill(boardBase)
+                .overlay(Color.black.opacity(0.22))
+                .frame(width: boardLip, height: height)
+
+            if pageWidth > 0.5 {
+                // Recessed stacked paper block with realistic board overhang top & bottom.
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: paperLow, location: 0.00),
+                                .init(color: paperHigh, location: 0.10),
+                                .init(color: paperMid, location: 0.20),
+                                .init(color: paperHigh, location: 0.31),
+                                .init(color: paperLow, location: 0.42),
+                                .init(color: paperHigh, location: 0.53),
+                                .init(color: paperMid, location: 0.65),
+                                .init(color: paperHigh, location: 0.76),
+                                .init(color: paperMid, location: 0.88),
+                                .init(color: paperLow, location: 1.00)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    // Inner recess shadow cast by the front & back hardcover boards onto the pages.
+                    .overlay {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black.opacity(0.28), location: 0.00),
+                                .init(color: .clear, location: 0.22),
+                                .init(color: .clear, location: 0.78),
+                                .init(color: .black.opacity(0.32), location: 1.00)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    }
+                    // Overhead key light + tabletop bottom ambient darkening.
+                    .overlay {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black.opacity(0.16), location: 0.00),
+                                .init(color: .clear, location: 0.12),
+                                .init(color: .clear, location: 0.82),
+                                .init(color: .black.opacity(0.26), location: 1.00)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .frame(width: pageWidth, height: max(0, height - overhangInset * 2))
+            }
+
+            // Back hardcover board edge (right side of fore-edge).
+            Rectangle()
+                .fill(boardBase)
+                .overlay(Color.black.opacity(0.36))
+                .frame(width: boardLip, height: height)
         }
-        .frame(width: width)
-        .clipShape(RoundedRectangle(cornerRadius: 0.6))
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: min(1.8, cornerRadius), style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: min(1.8, cornerRadius), style: .continuous)
+                .strokeBorder(Color.black.opacity(isDark ? 0.35 : 0.14), lineWidth: 0.5)
+        }
     }
 
     private func spine(width: CGFloat, depth: CGFloat) -> some View {
