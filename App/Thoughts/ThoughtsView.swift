@@ -307,7 +307,7 @@ struct ThoughtsView: View {
                 image: bookCover(book),
                 title: book.title,
                 author: nil,
-                seed: book.id.hashValue,
+                seed: ElsepageBookCoverMetrics.seed(for: book.id.rawValue),
                 showsShadow: true,
                 width: 34,
                 cornerRadius: 3
@@ -375,7 +375,7 @@ private struct ThoughtCard: View {
                     image: cover,
                     title: entry.book.title,
                     author: nil,
-                    seed: entry.book.id.hashValue,
+                    seed: ElsepageBookCoverMetrics.seed(for: entry.book.id.rawValue),
                     showsShadow: true,
                     width: 38,
                     cornerRadius: 3.5
@@ -562,7 +562,7 @@ private struct ThoughtRecordHeader: View {
                     image: cover,
                     title: entry.book.title,
                     author: nil,
-                    seed: entry.book.id.hashValue,
+                    seed: ElsepageBookCoverMetrics.seed(for: entry.book.id.rawValue),
                     showsShadow: true,
                     width: 38,
                     cornerRadius: 3.5

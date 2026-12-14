@@ -111,14 +111,25 @@ enum ElsepageBookCoverMetrics {
     static let shadowRadius = ElsepageTheme.Shadow.coverRadius
     static let shadowY = ElsepageTheme.Shadow.coverY
 
-    static func palette(seed: Int) -> [Color] {
-        let palettes: [[Color]] = [
-            [Color(red: 0.25, green: 0.29, blue: 0.25), Color(red: 0.39, green: 0.45, blue: 0.38)],
-            [Color(red: 0.36, green: 0.22, blue: 0.18), Color(red: 0.57, green: 0.37, blue: 0.30)],
-            [Color(red: 0.31, green: 0.29, blue: 0.20), Color(red: 0.49, green: 0.46, blue: 0.34)],
-            [Color(red: 0.21, green: 0.28, blue: 0.29), Color(red: 0.38, green: 0.47, blue: 0.47)]
+    /// Stable cross-launch deterministic seed derived from a book's UUID bytes
+    /// (unlike `UUID.hashValue`, which randomizes per process launch).
+    static func seed(for id: UUID) -> Int {
+        Int(id.uuid.0)
+    }
+
+    static func uiColors(seed: Int) -> (UIColor, UIColor) {
+        let palettes: [(UIColor, UIColor)] = [
+            (UIColor(red: 0.25, green: 0.29, blue: 0.25, alpha: 1), UIColor(red: 0.39, green: 0.45, blue: 0.38, alpha: 1)),
+            (UIColor(red: 0.36, green: 0.22, blue: 0.18, alpha: 1), UIColor(red: 0.57, green: 0.37, blue: 0.30, alpha: 1)),
+            (UIColor(red: 0.31, green: 0.29, blue: 0.20, alpha: 1), UIColor(red: 0.49, green: 0.46, blue: 0.34, alpha: 1)),
+            (UIColor(red: 0.21, green: 0.28, blue: 0.29, alpha: 1), UIColor(red: 0.38, green: 0.47, blue: 0.47, alpha: 1)),
         ]
         return palettes[Int(seed.magnitude % UInt(palettes.count))]
+    }
+
+    static func palette(seed: Int) -> [Color] {
+        let pair = uiColors(seed: seed)
+        return [Color(uiColor: pair.0), Color(uiColor: pair.1)]
     }
 }
 
@@ -279,7 +290,7 @@ struct ElsepageBookCover: View {
 /// Pre-rendered modernist print-edition motif sprites cached once at launch
 /// so coverless EPUBs draw a single GPU texture instead of live Canvas paths
 /// on every shelf swipe or grid scroll frame.
-private enum EditorialCoverMotifCache {
+enum EditorialCoverMotifCache {
     static let sprites: [UIImage] = (0..<4).map(render)
 
     static func image(variant: Int) -> UIImage {

@@ -194,7 +194,7 @@ struct ReaderScreen: View {
                 image: openingCover,
                 title: model.book.title,
                 author: model.book.author,
-                seed: model.book.id.hashValue,
+                seed: ElsepageBookCoverMetrics.seed(for: model.book.id.rawValue),
                 width: 168
             )
 

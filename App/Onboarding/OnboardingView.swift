@@ -122,7 +122,7 @@ struct OnboardingView: View {
                         image: nil,
                         title: book.title,
                         author: book.author,
-                        seed: book.id.hashValue,
+                        seed: ElsepageBookCoverMetrics.seed(for: book.id.rawValue),
                         showsShadow: true,
                         width: 148
                     )

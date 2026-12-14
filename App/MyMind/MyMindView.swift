@@ -990,7 +990,7 @@ private struct MemoryRow: View {
                         image: bookCover(book),
                         title: book.title,
                         author: nil,
-                        seed: book.id.hashValue,
+                        seed: ElsepageBookCoverMetrics.seed(for: book.id.rawValue),
                         showsShadow: true,
                         width: 28,
                         cornerRadius: 2.5
@@ -1413,7 +1413,7 @@ private struct BrainEvidenceSection: View {
                         image: bookCover(book),
                         title: book.title,
                         author: nil,
-                        seed: book.id.hashValue,
+                        seed: ElsepageBookCoverMetrics.seed(for: book.id.rawValue),
                         showsShadow: true,
                         width: 30,
                         cornerRadius: 3

@@ -65,24 +65,38 @@ enum BookPaperGrain {
     }
 }
 
-/// Pre-baked soft shadow sprites cached once in memory. Replaces 30+ per-frame
-/// Gaussian `.blur` passes with direct GPU texture draws.
+/// Pre-baked ultra-soft optical shadow sprites cached once in memory.
+/// Replaces all per-frame Canvas vector trapezoids, hard strokes, and blur passes
+/// with pure GPU textured quads that stay buttery smooth at 120Hz.
 enum BookShadowSprites {
-    static let lightPool: UIImage = makePool(r: 28, g: 23, b: 16, peakAlpha: 0.22)
-    static let darkPool: UIImage = makePool(r: 0, g: 0, b: 0, peakAlpha: 0.42)
+    /// Wide, diffused studio floor pool (warm umber in Light, pure neutral in Dark).
+    static let lightAmbientPool: UIImage = makeEllipse(w: 128, h: 64, r: 28, g: 23, b: 16, peakAlpha: 0.18, power: 2.8)
+    static let darkAmbientPool: UIImage = makeEllipse(w: 128, h: 64, r: 0, g: 0, b: 0, peakAlpha: 0.38, power: 2.6)
 
-    static func pool(dark: Bool) -> UIImage { dark ? darkPool : lightPool }
+    /// Tighter velvety contact pillow hugging the book foot with 360° feathered edges.
+    static let lightContactPillow: UIImage = makeEllipse(w: 128, h: 32, r: 26, g: 21, b: 15, peakAlpha: 0.25, power: 2.2)
+    static let darkContactPillow: UIImage = makeEllipse(w: 128, h: 32, r: 0, g: 0, b: 0, peakAlpha: 0.50, power: 2.2)
 
-    /// Smooth feathered elliptical floor shadow (cosine-squared falloff).
-    private static func makePool(r: Double, g: Double, b: Double, peakAlpha: Double) -> UIImage {
-        let w = 96, h = 48
+    static func ambientPool(dark: Bool) -> UIImage { dark ? darkAmbientPool : lightAmbientPool }
+    static func contactPillow(dark: Bool) -> UIImage { dark ? darkContactPillow : lightContactPillow }
+
+    /// Smooth cosine-feathered elliptical shadow with zero sharp edges anywhere.
+    private static func makeEllipse(
+        w: Int,
+        h: Int,
+        r: Double,
+        g: Double,
+        b: Double,
+        peakAlpha: Double,
+        power: Double
+    ) -> UIImage {
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         for y in 0..<h {
             let ny = (Double(y) + 0.5) / Double(h) * 2.0 - 1.0
             for x in 0..<w {
                 let nx = (Double(x) + 0.5) / Double(w) * 2.0 - 1.0
                 let d = hypot(nx, ny)
-                let falloff: Double = d >= 1.0 ? 0.0 : pow(cos(d * .pi / 2.0), 2.4)
+                let falloff: Double = d >= 1.0 ? 0.0 : pow(cos(d * .pi / 2.0), power)
                 let a = falloff * peakAlpha
                 let offset = (y * w + x) * 4
                 bytes[offset] = UInt8(min(255, r * a))
@@ -95,6 +109,199 @@ enum BookShadowSprites {
     }
 }
 
+/// Bakes each shelf book's static front cover (artwork OR palette + modernist
+/// print motif + title/author + matte cloth grain + French hinge groove + hairline
+/// rim) ONCE into a cached `UIImage` GPU texture.
+///
+/// This eliminates mid-turn `isFarEdge` structural view swaps (zero text/artwork
+/// pop at 84°) and collapses 12+ nested SwiftUI layers into a single GPU quad
+/// undergoing `ProjectionTransform` during 120Hz scrolling.
+@MainActor
+private enum ShelfCoverTextureCache {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 80
+        return c
+    }()
+
+    static func texture(
+        for book: Book,
+        image: UIImage?,
+        seed: Int,
+        width: CGFloat,
+        cornerRadius: CGFloat,
+        isAccessibilitySize: Bool
+    ) -> UIImage {
+        let wBucket = Int(width.rounded())
+        let imgTag = image.map { String(ObjectIdentifier($0).hashValue) } ?? "gen"
+        let key = "\(book.id.rawValue.uuidString)-\(imgTag)-\(wBucket)-\(isAccessibilitySize ? 1 : 0)-\(book.title.hashValue)-\(book.author?.hashValue ?? 0)" as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit
+        }
+
+        let size = CGSize(width: max(1, width), height: max(1, width / ElsepageBookCoverMetrics.aspectRatio))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = false
+
+        let baked = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let cg = renderer.cgContext
+            let rect = CGRect(origin: .zero, size: size)
+            let clipPath = UIBezierPath(roundedRect: rect, cornerRadius: cornerRadius)
+            clipPath.addClip()
+
+            // 1. Base cover artwork or deterministic print-edition gradient + motif
+            if let image {
+                let aspectFill = aspectFillRect(for: image.size, in: rect)
+                image.draw(in: aspectFill)
+            } else {
+                let (topColor, bottomColor) = ElsepageBookCoverMetrics.uiColors(seed: seed)
+                if let gradient = CGGradient(
+                    colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                    colors: [topColor.cgColor, bottomColor.cgColor] as CFArray,
+                    locations: [0, 1]
+                ) {
+                    cg.drawLinearGradient(
+                        gradient,
+                        start: CGPoint(x: 0, y: 0),
+                        end: CGPoint(x: size.width, y: size.height),
+                        options: []
+                    )
+                }
+                let motif = EditorialCoverMotifCache.image(variant: abs(seed) % 4)
+                motif.draw(in: rect)
+            }
+
+            // 2. Matte bookcloth / archival paper grain
+            cg.saveGState()
+            cg.setAlpha(image == nil ? 0.52 : 0.28)
+            BookPaperGrain.tile.drawAsPattern(in: rect)
+            cg.restoreGState()
+
+            // 3. Hardcover French hinge groove along the leading spine seam
+            let grooveWidth = min(12, size.width * 0.068)
+            let grooveColors: [CGColor] = [
+                UIColor.black.withAlphaComponent(0.24).cgColor,
+                UIColor.black.withAlphaComponent(0.08).cgColor,
+                UIColor.white.withAlphaComponent(0.07).cgColor,
+                UIColor.black.withAlphaComponent(0.20).cgColor,
+                UIColor.white.withAlphaComponent(0.06).cgColor,
+                UIColor.clear.cgColor,
+            ]
+            let grooveLocations: [CGFloat] = [0.00, 0.22, 0.36, 0.56, 0.74, 1.00]
+            if let grooveGradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: grooveColors as CFArray,
+                locations: grooveLocations
+            ) {
+                cg.saveGState()
+                cg.clip(to: CGRect(x: 0, y: 0, width: grooveWidth, height: size.height))
+                cg.drawLinearGradient(
+                    grooveGradient,
+                    start: CGPoint(x: 0, y: 0),
+                    end: CGPoint(x: grooveWidth, y: 0),
+                    options: []
+                )
+                cg.restoreGState()
+            }
+
+            // 4. Generated cover typography (always baked into texture — never pops mid-turn!)
+            if image == nil, width >= 64, !isAccessibilitySize {
+                drawCoverLabel(
+                    title: book.title,
+                    author: book.author,
+                    in: rect
+                )
+            }
+
+            // 5. Subtle board rim stroke
+            cg.setStrokeColor(UIColor.black.withAlphaComponent(0.16).cgColor)
+            cg.setLineWidth(0.6)
+            cg.addPath(UIBezierPath(roundedRect: rect.insetBy(dx: 0.3, dy: 0.3), cornerRadius: cornerRadius).cgPath)
+            cg.strokePath()
+        }
+
+        cache.setObject(baked, forKey: key)
+        return baked
+    }
+
+    private static func aspectFillRect(for imageSize: CGSize, in bounds: CGRect) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0 else { return bounds }
+        let scale = max(bounds.width / imageSize.width, bounds.height / imageSize.height)
+        let drawSize = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        return CGRect(
+            x: bounds.midX - drawSize.width / 2,
+            y: bounds.midY - drawSize.height / 2,
+            width: drawSize.width,
+            height: drawSize.height
+        )
+    }
+
+    private static func drawCoverLabel(title: String, author: String?, in rect: CGRect) {
+        let hPad = max(10, rect.width * 0.085)
+        let vPad = max(12, rect.width * 0.095)
+        let maxTextWidth = max(1, rect.width - hPad * 2)
+
+        let titleSize = min(16.5, max(11.5, rect.width * 0.105))
+        let titleStyle = NSMutableParagraphStyle()
+        titleStyle.lineBreakMode = .byTruncatingTail
+        titleStyle.lineSpacing = 2.5
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: titleSize, weight: .regular),
+            .foregroundColor: UIColor(white: 0.97, alpha: 0.92),
+            .kern: 0.7,
+            .paragraphStyle: titleStyle,
+        ]
+
+        let hasAuthor = (author?.isEmpty == false) && rect.width >= 140
+        let authorHeight: CGFloat
+        let authorAttrs: [NSAttributedString.Key: Any]
+        if hasAuthor {
+            let authorStyle = NSMutableParagraphStyle()
+            authorStyle.lineBreakMode = .byTruncatingTail
+            authorAttrs = [
+                .font: UIFont.systemFont(ofSize: 10.5, weight: .regular),
+                .foregroundColor: UIColor(white: 0.97, alpha: 0.62),
+                .kern: 0.4,
+                .paragraphStyle: authorStyle,
+            ]
+            authorHeight = ceil(("Ag" as NSString).size(withAttributes: authorAttrs).height)
+        } else {
+            authorAttrs = [:]
+            authorHeight = 0
+        }
+
+        let singleLineTitleH = ceil(("汉" as NSString).size(withAttributes: titleAttrs).height)
+        let maxTitleH = singleLineTitleH * 2 + titleStyle.lineSpacing + 2
+        let titleBounds = (title as NSString).boundingRect(
+            with: CGSize(width: maxTextWidth, height: maxTitleH),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: titleAttrs,
+            context: nil
+        )
+        let titleH = min(maxTitleH, ceil(titleBounds.height))
+        let gap: CGFloat = hasAuthor ? 4 : 0
+        let totalH = titleH + gap + authorHeight
+        let originY = rect.maxY - vPad - totalH
+
+        (title as NSString).draw(
+            with: CGRect(x: hPad, y: originY, width: maxTextWidth, height: titleH),
+            options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine],
+            attributes: titleAttrs,
+            context: nil
+        )
+
+        if hasAuthor, let author {
+            (author as NSString).draw(
+                with: CGRect(x: hPad, y: originY + titleH + gap, width: maxTextWidth, height: authorHeight),
+                options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine],
+                attributes: authorAttrs,
+                context: nil
+            )
+        }
+    }
+}
+
 /// The front pivots at its seam with the spine, so they stay joined as the book turns.
 /// Layout stays fixed at `coverWidth`; perspective shrinking uses GPU `scaleEffect`
 /// so text and artwork never reflow during horizontal scrolling.
@@ -102,6 +309,7 @@ struct LibraryShelfBook: View {
     static let shadowClearance: CGFloat = 34
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let book: Book
     let image: UIImage?
@@ -113,17 +321,9 @@ struct LibraryShelfBook: View {
     let scale: CGFloat
     let turn: Double
 
-    private var seed: Int { Int(book.id.rawValue.uuid.0) }
+    private var seed: Int { ElsepageBookCoverMetrics.seed(for: book.id.rawValue) }
     private var height: CGFloat { coverWidth / ElsepageBookCoverMetrics.aspectRatio }
     private var cornerRadius: CGFloat { min(3.5, coverWidth * 0.022) }
-
-    /// Warm dark umber-charcoal in light mode avoids dead gray cast on warm paper;
-    /// pure neutral dark in dark mode matches Apple's native dark chrome.
-    private var shadowTint: Color {
-        colorScheme == .dark
-            ? Color.black
-            : Color(red: 0.11, green: 0.09, blue: 0.06)
-    }
 
     var body: some View {
         let projection = ShelfBookProjection(coverWidth: coverWidth, height: height, turn: turn, facesLeft: facesLeft)
@@ -135,76 +335,44 @@ struct LibraryShelfBook: View {
                     .offset(x: projection.spineOffset)
             }
 
-            cover(depth: projection.depth, isFarEdge: turn >= 84)
+            cover(depth: projection.depth)
                 .projectionEffect(projection.coverTransform)
                 .offset(x: projection.coverOffset)
         }
         .frame(width: projection.layoutWidth, height: height)
         .background(alignment: .bottom) {
-            groundShadow(projection: projection, length: min(28, height * 0.10))
+            groundShadow(projection: projection)
         }
         .scaleEffect(scale, anchor: .bottom)
         .accessibilityHidden(true)
     }
 
-    @ViewBuilder
-    private func cover(depth: CGFloat, isFarEdge: Bool) -> some View {
+    /// Single cached GPU texture + dynamic directional shading overlay.
+    /// Zero `isFarEdge` structural branch swap — cover text & artwork unfold
+    /// smoothly from 87° to 0° with zero mid-turn pop.
+    private func cover(depth: CGFloat) -> some View {
         let board = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let coverShade = 0.04 + (facesLeft ? 0.14 : 0.34) * Double(depth)
+        let topLeftSheen = 0.09 * (1 - Double(depth) * 0.65)
+        let baked = ShelfCoverTextureCache.texture(
+            for: book,
+            image: image,
+            seed: seed,
+            width: coverWidth,
+            cornerRadius: cornerRadius,
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+        )
 
-        if isFarEdge {
-            // LOD fast path for flanking spines turned almost edge-on: skips
-            // front-face grain, groove, page striations, and rim strokes.
-            let fallback = bindingColor.map { Color(uiColor: $0) }
-                ?? ElsepageBookCoverMetrics.palette(seed: seed).first
-                ?? .secondary
-            board
-                .fill(fallback)
-                .overlay(board.fill(Color.black.opacity(facesLeft ? 0.16 : 0.36)))
-                .frame(width: coverWidth, height: height)
-        } else {
-            let grooveWidth = min(12, coverWidth * 0.068)
-            let coverShade = 0.05 + (facesLeft ? 0.12 : 0.32) * Double(depth)
-            let topLeftSheen = 0.09 * (1 - Double(depth) * 0.65)
-
-            ElsepageBookCover(
-                image: image,
-                title: book.title,
-                author: book.author,
-                seed: seed,
-                showsShadow: false,
-                width: coverWidth,
-                cornerRadius: cornerRadius
-            )
-            // Matte bookcloth / archival paper grain via direct hardware Alpha blend.
-            .overlay {
-                Image(uiImage: BookPaperGrain.tile)
-                    .resizable(resizingMode: .tile)
-                    .opacity(image == nil ? 0.55 : 0.30)
-                    .allowsHitTesting(false)
-            }
-            // Subtle hardcover French groove along the left spine seam.
-            .overlay(alignment: .leading) {
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.24), location: 0.00),
-                        .init(color: .black.opacity(0.08), location: 0.22),
-                        .init(color: .white.opacity(0.07), location: 0.36),
-                        .init(color: .black.opacity(0.20), location: 0.56),
-                        .init(color: .white.opacity(0.06), location: 0.74),
-                        .init(color: .clear, location: 1.00)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: grooveWidth)
-            }
-            // Studio directional illumination + gentle tabletop bottom darkening.
+        return Image(uiImage: baked)
+            .resizable()
+            .frame(width: coverWidth, height: height)
+            // Dynamic studio directional illumination modulated smoothly by turn angle.
             .overlay {
                 board.fill(
                     LinearGradient(
                         stops: [
                             .init(color: .white.opacity(topLeftSheen), location: 0.00),
-                            .init(color: .clear, location: 0.42),
+                            .init(color: .clear, location: 0.44),
                             .init(color: .black.opacity(coverShade), location: 1.00)
                         ],
                         startPoint: .topLeading,
@@ -212,10 +380,10 @@ struct LibraryShelfBook: View {
                     )
                 )
             }
-            // Crisp overhead rim catchlight along the top board edge.
+            // Crisp overhead rim catchlight fading gently as the book turns edge-on.
             .overlay(alignment: .top) {
                 LinearGradient(
-                    colors: [.white.opacity(0.26 * (1 - Double(depth) * 0.4)), .white.opacity(0.05), .clear],
+                    colors: [.white.opacity(0.24 * (1 - Double(depth) * 0.45)), .white.opacity(0.04), .clear],
                     startPoint: .leading,
                     endPoint: .trailing
                 )
@@ -223,18 +391,7 @@ struct LibraryShelfBook: View {
                 .padding(.horizontal, 1)
             }
             .clipShape(board)
-            .overlay {
-                board.strokeBorder(
-                    LinearGradient(
-                        colors: [.white.opacity(0.14), .black.opacity(0.18)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.6
-                )
-            }
             .modifier(ZoomSource(id: book.id, namespace: namespace, active: zoomActive, cornerRadius: cornerRadius))
-        }
     }
 
     private func spine(width: CGFloat, depth: CGFloat) -> some View {
@@ -253,8 +410,7 @@ struct LibraryShelfBook: View {
                     .opacity(0.45)
                     .allowsHitTesting(false)
             }
-            // Consistent single-source upper-left directional lighting across all spines
-            // (never mirrored around the center book, avoiding perspective-breaking white bands).
+            // Consistent single-source upper-left directional lighting across all spines.
             .overlay {
                 LinearGradient(
                     stops: [
@@ -280,8 +436,7 @@ struct LibraryShelfBook: View {
                     endPoint: .bottom
                 )
             }
-            // Editorial binding trim bands: gives standing spines visual rhythm
-            // beyond dense small lettering.
+            // Editorial binding trim bands.
             .overlay(alignment: .top) {
                 if width >= 11 {
                     VStack(spacing: 14) {
@@ -312,7 +467,7 @@ struct LibraryShelfBook: View {
                     .padding(.bottom, 2)
                 }
             }
-            // Quieter, refined spine title so flanking volumes read as calm cloth & color first.
+            // Quieter, refined spine title.
             .overlay {
                 Text(book.title)
                     .font(.system(size: 10.5, weight: .regular, design: .default))
@@ -329,116 +484,34 @@ struct LibraryShelfBook: View {
             }
     }
 
-    /// Zero-blur three-layer optical ground shadow (120Hz-safe):
-    /// 1) Pre-baked feathered ambient pool sprite (single textured quad, 0 blur passes)
-    /// 2) Live rotating soft-gradient directional cast trapezoid (0 blur passes)
-    /// 3) Two-band tight contact AO hugging `bottomEdge` (0 blur passes)
-    private func groundShadow(projection: ShelfBookProjection, length: CGFloat) -> some View {
-        let aboveBaseline = 6 + max(0, -projection.farCorner.y)
+    /// Dual pre-baked ultra-soft optical shadow sprites (0 Canvas draws, 0 blurs,
+    /// 0 stiff vector trapezoid edges). Both layers deform purely on the GPU as
+    /// the book turns smoothly between standing spine and full front cover.
+    private func groundShadow(projection: ShelfBookProjection) -> some View {
         let isDark = colorScheme == .dark
-        let tint = shadowTint
-        let poolSprite = BookShadowSprites.pool(dark: isDark)
+        let depth = Double(projection.depth)
+        let footprint = projection.layoutWidth
+        let ambientWidth = footprint + 38 - 14 * projection.depth
+        let ambientHeight: CGFloat = 28 - 6 * projection.depth
+        let contactWidth = footprint + 14 - 4 * projection.depth
+        let contactHeight: CGFloat = 11 - 2 * projection.depth
 
-        return Canvas { context, size in
-            let edge = projection.bottomEdge.map { point in
-                CGPoint(x: point.x + size.width / 2, y: point.y + aboveBaseline)
-            }
+        return ZStack(alignment: .top) {
+            Image(uiImage: BookShadowSprites.ambientPool(dark: isDark))
+                .resizable()
+                .frame(width: ambientWidth, height: ambientHeight)
+                .offset(x: 3.5 * (1 - projection.depth * 0.4), y: 4)
+                .opacity(1.0 - 0.24 * depth)
 
-            // Layer 1: Pre-baked feathered ambient pool anchored below the book footprint.
-            let minX = edge.map(\.x).min() ?? 0
-            let maxX = edge.map(\.x).max() ?? size.width
-            let baseY = edge.map(\.y).max() ?? aboveBaseline
-            let poolRect = CGRect(
-                x: minX - 14,
-                y: baseY - 7,
-                width: (maxX - minX) + 34,
-                height: length * 1.12
-            )
-            context.draw(Image(uiImage: poolSprite), in: poolRect)
-
-            // Layer 2: Live rotating directional cast with smooth perpendicular alpha falloff.
-            let direction = CGVector(dx: length * 0.24, dy: length * 0.64)
-            let castAlpha = isDark ? 0.30 : 0.16
-            for (start, end) in zip(edge, edge.dropFirst()) {
-                drawCast(
-                    from: start,
-                    to: end,
-                    direction: direction,
-                    tint: tint,
-                    nearOpacity: castAlpha,
-                    midOpacity: castAlpha * 0.38,
-                    in: context
-                )
-            }
-
-            // Layer 3: Two-band tight contact ambient occlusion pinning the book to the desk.
-            let near = facesLeft ? edge[2] : edge[0]
-            let far = facesLeft ? edge[0] : edge[2]
-            let contactPath = Path { $0.addLines(edge) }
-            let haloAlpha = isDark ? 0.28 : 0.15
-            context.stroke(
-                contactPath,
-                with: .linearGradient(
-                    Gradient(colors: [tint.opacity(haloAlpha), tint.opacity(haloAlpha * 0.45)]),
-                    startPoint: near,
-                    endPoint: CGPoint(x: far.x, y: near.y)
-                ),
-                style: StrokeStyle(lineWidth: 4.0, lineCap: .round, lineJoin: .round)
-            )
-            let coreNear = isDark ? 0.56 : 0.34
-            let coreFar = (isDark ? 0.30 : 0.20) - (isDark ? 0.12 : 0.10) * Double(projection.depth)
-            context.stroke(
-                contactPath,
-                with: .linearGradient(
-                    Gradient(colors: [tint.opacity(coreNear), tint.opacity(max(0.06, coreFar))]),
-                    startPoint: near,
-                    endPoint: CGPoint(x: far.x, y: near.y)
-                ),
-                style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
-            )
+            Image(uiImage: BookShadowSprites.contactPillow(dark: isDark))
+                .resizable()
+                .frame(width: contactWidth, height: contactHeight)
+                .offset(x: 0.5, y: 0)
+                .opacity(0.95 - 0.18 * depth)
         }
-        .frame(width: projection.layoutWidth + 46, height: Self.shadowClearance + aboveBaseline)
-        .offset(y: Self.shadowClearance)
+        .frame(width: footprint + 46, height: Self.shadowClearance, alignment: .top)
+        .offset(y: Self.shadowClearance - 5)
         .allowsHitTesting(false)
-    }
-
-    private func drawCast(
-        from start: CGPoint,
-        to end: CGPoint,
-        direction: CGVector,
-        tint: Color,
-        nearOpacity: Double,
-        midOpacity: Double,
-        in context: GraphicsContext
-    ) {
-        let dx = end.x - start.x
-        let dy = end.y - start.y
-        let length = hypot(dx, dy)
-        guard length > 0.5 else { return }
-
-        let normal = CGVector(dx: -dy / length, dy: dx / length)
-        let falloff = normal.dx * direction.dx + normal.dy * direction.dy
-        let cast = Path { path in
-            path.addLines([
-                start, end,
-                CGPoint(x: end.x + direction.dx, y: end.y + direction.dy),
-                CGPoint(x: start.x + direction.dx, y: start.y + direction.dy)
-            ])
-            path.closeSubpath()
-        }
-        context.fill(
-            cast,
-            with: .linearGradient(
-                Gradient(stops: [
-                    .init(color: tint.opacity(nearOpacity), location: 0.0),
-                    .init(color: tint.opacity(midOpacity), location: 0.42),
-                    .init(color: tint.opacity(midOpacity * 0.25), location: 0.78),
-                    .init(color: .clear, location: 1.0)
-                ]),
-                startPoint: start,
-                endPoint: CGPoint(x: start.x + normal.dx * falloff, y: start.y + normal.dy * falloff)
-            )
-        )
     }
 }
 
@@ -450,9 +523,6 @@ private struct ShelfBookProjection {
     let spineOffset: CGFloat
     let coverOffset: CGFloat
     let coverTransform: ProjectionTransform
-    let farCorner: CGPoint
-    /// Ordered left to right, relative to the center and base of the book.
-    let bottomEdge: [CGPoint]
 
     init(coverWidth: CGFloat, height: CGFloat, turn: Double, facesLeft: Bool) {
         let radians = turn * .pi / 180
@@ -473,12 +543,5 @@ private struct ShelfBookProjection {
         coverTransform = ProjectionTransform(CGAffineTransform(translationX: -hingeX, y: -hingeY))
             .concatenating(turnTransform)
             .concatenating(ProjectionTransform(CGAffineTransform(translationX: hingeX, y: hingeY)))
-
-        let leftInView = coverOffset - coverWidth / 2
-        let farOnCover = CGPoint(x: facesLeft ? 0 : coverWidth, y: height).applying(coverTransform)
-        farCorner = CGPoint(x: farOnCover.x + leftInView, y: farOnCover.y - height)
-        let seam = CGPoint(x: hingeX + leftInView, y: 0)
-        let outsideSpine = CGPoint(x: -facing * layoutWidth / 2, y: 0)
-        bottomEdge = facesLeft ? [farCorner, seam, outsideSpine] : [outsideSpine, seam, farCorner]
     }
 }
