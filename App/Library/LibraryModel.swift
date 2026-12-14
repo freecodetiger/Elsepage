@@ -30,12 +30,15 @@ final class LibraryModel {
     let makePolishService: (@MainActor () async -> TranscriptPolishService?)?
 
     private(set) var books: [Book] = []
+    private(set) var bookcaseLayout: BookcaseLayout = BookcaseLayout()
     private(set) var readingProgress: [BookID: Double] = [:]
     /// Card statistics (阅读时长 / 划线 / 想法), loaded once per reload in a
-    /// single grouped query — never re-queried while search filters the grid.
+    /// single grouped query — never re-queried while search filters the library.
     private(set) var bookStats: [BookID: BookLibraryStats] = [:]
     private(set) var covers: [BookID: UIImage] = [:]
     @ObservationIgnored private var spineColors: [BookID: UIColor] = [:]
+    @ObservationIgnored private let layoutStore = BookcaseLayoutStore()
+    @ObservationIgnored private var lastKnownUsableRowWidth: Double = 342
     /// Current chapter title per book, resolved lazily from the persisted
     /// index. Presentation data like covers: absent until asked for.
     private(set) var chapterTitles: [BookID: String] = [:]
@@ -44,24 +47,12 @@ final class LibraryModel {
     var errorMessage: String?
     var duplicateTitle: String?
     var searchQuery = ""
-    var sortOrder: LibrarySortOrder = .recentlyOpened {
-        didSet {
-            UserDefaults.standard.set(sortOrder.rawValue, forKey: Self.sortOrderDefaultsKey)
-            guard sortOrder == .manual, oldValue != .manual else { return }
-            adoptCurrentOrderAsManual(previousSort: oldValue)
-        }
-    }
-    /// Manual order is only meaningful if the shelf reopens in the manual
-    /// sort; otherwise the persisted order would be invisible after relaunch.
-    private static let sortOrderDefaultsKey = "library.sortOrder"
-    /// Book waiting for the removal confirmation. Dropping a dragged cover on
-    /// the shell's delete target sets it; the shelf presents the alert.
+    /// Active arrow indicator target (newly imported book or search-located book).
+    var highlightedBook: ShelfHighlight?
+    /// Book waiting for the removal confirmation alert.
     var pendingDeletion: Book?
-    /// True while a cover is lifted for reordering. The shell watches it to
-    /// turn the compose button into the delete target.
+    /// Legacy bindings kept inert so AppShell compiles cleanly without delete-zone drag coupling.
     var isDraggingBook = false
-    /// Where the shell draws that target, in window coordinates (the same
-    /// space as SwiftUI's `.global`). `.zero` until the bar lays out.
     var trashZoneFrame: CGRect = .zero
 
     init(
@@ -94,9 +85,8 @@ final class LibraryModel {
         self.readium = readium
         self.indexCoordinator = indexCoordinator
         self.bookIndex = bookIndex
-        if let raw = UserDefaults.standard.string(forKey: Self.sortOrderDefaultsKey),
-           let stored = LibrarySortOrder(rawValue: raw) {
-            sortOrder = stored
+        if let saved = layoutStore.load() {
+            bookcaseLayout = saved
         }
     }
 
@@ -116,7 +106,7 @@ final class LibraryModel {
         if let stats = try? await booksRepository.libraryStats(for: books.map(\.id)) {
             bookStats = stats
         }
-        appendBooksMissingManualOrder()
+        reconcileBookcaseLayout(usableWidth: lastKnownUsableRowWidth)
     }
 
     /// Imports an EPUB through the full pipeline (staging, metadata, dedupe,
@@ -136,6 +126,7 @@ final class LibraryModel {
             switch try await importer.importEPUB(at: stagedURL, metadata: metadata) {
             case .imported(let book):
                 await reload()
+                highlightedBook = ShelfHighlight(bookID: book.id, reason: .newlyImported)
                 indexCoordinator.enqueue(book)
                 // 导入完成 (PRD §10.4) — only for a genuinely new book, never for
                 // the duplicate path.
@@ -178,107 +169,80 @@ final class LibraryModel {
         }
     }
 
+    /// Most recently opened book (`lastOpenedAt != nil`), subtly pulled out on its shelf.
+    var lastReadBook: Book? {
+        books
+            .filter { $0.lastOpenedAt != nil }
+            .max { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) }
+    }
+
+    var booksByID: [BookID: Book] {
+        Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
+    }
+
+    /// Matching books for the search overlay, ordered by their physical bookcase order.
     var visibleBooks: [Book] {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = books.filter { book in
-            guard !query.isEmpty else { return true }
-            return book.title.localizedCaseInsensitiveContains(query)
+        let ordered = orderedBooksInBookcase
+        guard !query.isEmpty else { return ordered }
+        return ordered.filter { book in
+            book.title.localizedCaseInsensitiveContains(query)
                 || (book.author?.localizedCaseInsensitiveContains(query) ?? false)
         }
-        return sorted(matches, by: sortOrder)
     }
 
-    private func sorted(_ books: [Book], by order: LibrarySortOrder) -> [Book] {
-        books.sorted { lhs, rhs in
-            switch order {
-            case .recentlyOpened:
-                return recentDate(for: lhs) > recentDate(for: rhs)
-            case .title:
-                return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
-            case .author:
-                return (lhs.author ?? "").localizedStandardCompare(rhs.author ?? "") == .orderedAscending
-            case .manual:
-                let lhsOrder = lhs.manualOrder ?? Int.max
-                let rhsOrder = rhs.manualOrder ?? Int.max
-                if lhsOrder != rhsOrder { return lhsOrder < rhsOrder }
-                return recentDate(for: lhs) > recentDate(for: rhs)
+    private var orderedBooksInBookcase: [Book] {
+        let lookup = booksByID
+        var result: [Book] = []
+        var seen = Set<BookID>()
+        for row in bookcaseLayout.rows {
+            for id in row {
+                if let book = lookup[id], !seen.contains(id) {
+                    seen.insert(id)
+                    result.append(book)
+                }
             }
         }
+        for book in books where !seen.contains(book.id) {
+            result.append(book)
+        }
+        return result
     }
 
-    /// Swaps two shelf positions. The rest of the grid does not shift: the
-    /// reader asked for an exchange, not an insert-and-reflow.
-    func swapBooks(_ draggedID: BookID, with targetID: BookID) {
-        guard draggedID != targetID else { return }
-        if sortOrder != .manual { sortOrder = .manual }
-
-        guard let draggedIndex = books.firstIndex(where: { $0.id == draggedID }),
-              let targetIndex = books.firstIndex(where: { $0.id == targetID }),
-              let draggedOrder = books[draggedIndex].manualOrder,
-              let targetOrder = books[targetIndex].manualOrder,
-              draggedOrder != targetOrder
-        else { return }
-
-        books[draggedIndex].manualOrder = targetOrder
-        books[targetIndex].manualOrder = draggedOrder
-        Haptics.bookPulled()
-
-        let orders = [draggedID: targetOrder, targetID: draggedOrder]
-        Task {
-            do {
-                try await booksRepository.updateManualOrder(orders)
-            } catch {
-                errorMessage = error.localizedDescription
-                await reload()
-            }
+    func reconcileBookcaseLayout(usableWidth: Double) {
+        let sanitized = max(200, usableWidth)
+        lastKnownUsableRowWidth = sanitized
+        var updated = bookcaseLayout
+        let changed = updated.reconcile(with: books, usableRowWidth: sanitized)
+        if changed || updated != bookcaseLayout {
+            bookcaseLayout = updated
+            layoutStore.save(updated)
         }
     }
 
-    /// One-step move behind the cover's accessibility actions. Dragging is not
-    /// available to VoiceOver, so this is the only reorder path there.
-    func moveBook(_ id: BookID, by offset: Int) {
-        let ordered = sorted(books, by: sortOrder)
-        guard let index = ordered.firstIndex(where: { $0.id == id }),
-              ordered.indices.contains(index + offset) else { return }
-        swapBooks(id, with: ordered[index + offset].id)
+    @discardableResult
+    func moveBook(_ bookID: BookID, toRow targetRow: Int, usableWidth: Double) -> BookcaseMoveResult {
+        let sanitized = max(200, usableWidth)
+        lastKnownUsableRowWidth = sanitized
+        var updated = bookcaseLayout
+        let result = updated.move(bookID, toRow: targetRow, booksByID: booksByID, usableRowWidth: sanitized)
+        if case .moved = result {
+            bookcaseLayout = updated
+            layoutStore.save(updated)
+        }
+        return result
     }
 
-    /// Switching to the manual sort keeps exactly what the reader is looking
-    /// at, then freezes it: every visible book gets an index in that order.
-    private func adoptCurrentOrderAsManual(previousSort: LibrarySortOrder) {
-        let ordered = sorted(books, by: previousSort)
-        var orders: [BookID: Int] = [:]
-        for (index, book) in ordered.enumerated() {
-            guard let position = books.firstIndex(where: { $0.id == book.id }) else { continue }
-            books[position].manualOrder = index
-            orders[book.id] = index
-        }
-        persistManualOrder(orders)
+    func rowIndex(for bookID: BookID) -> Int? {
+        bookcaseLayout.rowIndex(of: bookID)
     }
 
-    /// A book imported while the manual sort is active has no index yet; put
-    /// it at the end instead of letting it jump into the middle.
-    private func appendBooksMissingManualOrder() {
-        guard sortOrder == .manual else { return }
-        var next = (books.compactMap(\.manualOrder).max() ?? -1) + 1
-        var orders: [BookID: Int] = [:]
-        for index in books.indices where books[index].manualOrder == nil {
-            books[index].manualOrder = next
-            orders[books[index].id] = next
-            next += 1
-        }
-        persistManualOrder(orders)
+    func locateBook(_ bookID: BookID, reason: ShelfHighlight.Reason = .searchLocated) {
+        highlightedBook = ShelfHighlight(bookID: bookID, reason: reason)
     }
 
-    private func persistManualOrder(_ orders: [BookID: Int]) {
-        guard !orders.isEmpty else { return }
-        Task {
-            do {
-                try await booksRepository.updateManualOrder(orders)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
+    func clearHighlight() {
+        highlightedBook = nil
     }
 
     func progress(for book: Book) -> Double? {
@@ -428,6 +392,14 @@ final class LibraryModel {
             audioStore.commitDeletion(stagedAudio)
             readium.invalidate(files.url(for: book.id))
             books.removeAll { $0.id == book.id }
+            var updatedLayout = bookcaseLayout
+            if updatedLayout.remove(book.id) {
+                bookcaseLayout = updatedLayout
+                layoutStore.save(updatedLayout)
+            }
+            if highlightedBook?.bookID == book.id {
+                highlightedBook = nil
+            }
             readingProgress[book.id] = nil
             bookStats[book.id] = nil
             covers[book.id] = nil
@@ -457,25 +429,13 @@ final class LibraryModel {
     }
 }
 
-enum LibrarySortOrder: String, CaseIterable, Identifiable {
-    case recentlyOpened
-    case title
-    case author
-    case manual
-
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .recentlyOpened: "最近阅读"
-        case .title: "书名"
-        case .author: "作者"
-        case .manual: "自定义"
-        }
+struct ShelfHighlight: Equatable {
+    enum Reason: Equatable {
+        case newlyImported
+        case searchLocated
     }
-}
 
-private extension LibraryModel {
-    func recentDate(for book: Book) -> Date {
-        book.lastOpenedAt ?? book.importedAt
-    }
+    let bookID: BookID
+    let reason: Reason
+    let token: UUID = UUID()
 }

@@ -4,10 +4,11 @@ import LibraryCore
 import ReadingSessionCore
 import ReflectionCore
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: LibraryModel
     @Bindable var settings: SettingsRootModel
@@ -15,28 +16,26 @@ struct LibraryView: View {
     @State private var nextActionModel: LibraryNextActionModel
     @State private var importing = false
     @State private var showsSettings = false
-    @State private var shelfFocusID: BookID?
-    @State private var shelfRowMoving = false
     @State private var showsSearch = false
-    @State private var readerSelection: ReaderSelection?
+    @State private var focusedSelection: FocusedBookSelection?
+    @State private var readerSelection: Book?
+    @State private var bookToMove: Book?
     @State private var reflection: SessionReflectionModel?
     @State private var presentedReflectionSessionID: ReadingSessionID?
     @State private var didSaveReflectionInSheet = false
+    @State private var lastViewportWidth: Double = 402
     @Binding private var importRequest: Bool
-    /// Tells `AppShell` that the pushed reader owns the screen. The shell's
-    /// custom glass bar is a `safeAreaInset` on the TabView, so it cannot see
-    /// this navigation destination by itself.
+    /// Tells `AppShell` that the pushed reader owns the screen.
     @Binding private var readerVisible: Bool
+    /// Continuous optical-focus progress `[0, 1]` shared with `AppShell` so the
+    /// bottom glass bar fades smoothly in lockstep with the blurring bookcase.
+    @Binding private var focusProgress: CGFloat
     @Namespace private var shelfTransitionNamespace
-    @Namespace private var gridTransitionNamespace
 
-    private enum ShelfSection: Hashable {
-        case shelf, grid
-    }
-
-    private struct ReaderSelection: Hashable {
+    private struct FocusedBookSelection: Identifiable, Equatable {
         let book: Book
-        let section: ShelfSection
+        let sourceFrame: CGRect
+        var id: BookID { book.id }
     }
 
     init(
@@ -44,29 +43,43 @@ struct LibraryView: View {
         settings: SettingsRootModel,
         achievements: AchievementModel? = nil,
         importRequest: Binding<Bool> = .constant(false),
-        readerVisible: Binding<Bool> = .constant(false)
+        readerVisible: Binding<Bool> = .constant(false),
+        focusProgress: Binding<CGFloat> = .constant(0)
     ) {
         self.model = model
         self.settings = settings
         self.achievements = achievements
         _importRequest = importRequest
         _readerVisible = readerVisible
+        _focusProgress = focusProgress
         _nextActionModel = State(initialValue: LibraryNextActionModel(library: model))
     }
+
+    private var isDark: Bool { colorScheme == .dark }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.elsepageBackground.ignoresSafeArea()
-                if model.books.isEmpty { emptyLibrary } else { bookList(model) }
+                ShelfWoodPalette.bookcaseWall(dark: isDark).ignoresSafeArea()
+                if model.books.isEmpty {
+                    emptyLibrary
+                } else {
+                    bookcaseStage
+                }
             }
             .overlay(alignment: .top) {
                 floatingShelfControls
+                    .opacity(Double(max(0, 1 - focusProgress)))
+                    .offset(y: -8 * focusProgress)
+                    .allowsHitTesting(focusProgress < 0.05)
             }
-            .background(Color.elsepageBackground.ignoresSafeArea())
+            .background(ShelfWoodPalette.bookcaseWall(dark: isDark).ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .fileImporter(isPresented: $importing, allowedContentTypes: [UTType.epub], allowsMultipleSelection: false) { result in
                 if case .success(let urls) = result, let url = urls.first {
+                    // Close focus overlay so the newly shelved book scrolls cleanly into view.
+                    focusedSelection = nil
+                    focusProgress = 0
                     Task {
                         _ = await model.importBook(url)
                         await nextActionModel.reload()
@@ -75,6 +88,13 @@ struct LibraryView: View {
             }
             .sheet(isPresented: $showsSettings) {
                 SettingsView(model: settings)
+            }
+            .sheet(item: $bookToMove) { book in
+                MoveBookTierSheet(
+                    book: book,
+                    model: model,
+                    usableRowWidth: BookSpineMetrics.usableRowWidth(forViewportWidth: lastViewportWidth)
+                )
             }
             .sheet(item: $reflection) { reflection in
                 SessionReflectionSheet(model: reflection) { _ in
@@ -94,8 +114,7 @@ struct LibraryView: View {
                     Task { await nextActionModel.reload() }
                 }
             }
-            .navigationDestination(item: $readerSelection) { selection in
-                let book = selection.book
+            .navigationDestination(item: $readerSelection) { book in
                 ReaderScreen(
                     model: model.readerModel(for: book),
                     openingCover: model.cover(for: book),
@@ -109,13 +128,29 @@ struct LibraryView: View {
                 .modifier(
                     BookZoomNavigationTransition(
                         sourceID: book.id,
-                        namespace: selection.section == .shelf ? shelfTransitionNamespace : gridTransitionNamespace
+                        namespace: shelfTransitionNamespace
                     )
                 )
             }
-            .onChange(of: readerSelection) { previous, selection in
-                readerVisible = selection != nil
-                if selection == nil, previous?.section == .grid { shelfFocusID = nil }
+            .onChange(of: readerSelection) { previous, current in
+                readerVisible = current != nil
+                guard current == nil, let closedBook = previous else { return }
+                Task {
+                    await model.reload()
+                    await nextActionModel.reload()
+                    if nextActionModel.pendingReflection?.book.id == closedBook.id {
+                        // Keep focused cover open so the user immediately sees the reflection prompt.
+                        if focusedSelection?.book.id != closedBook.id {
+                            focusedSelection = FocusedBookSelection(book: closedBook, sourceFrame: .zero)
+                            focusProgress = 1
+                        }
+                    } else {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
+                            focusedSelection = nil
+                            focusProgress = 0
+                        }
+                    }
+                }
             }
             .alert("导入失败", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) { Button("好") {} } message: { Text(model.errorMessage ?? "") }
             .alert("这本书已经在书库中", isPresented: Binding(get: { model.duplicateTitle != nil }, set: { if !$0 { model.duplicateTitle = nil } })) { Button("好") {} } message: { Text(model.duplicateTitle ?? "") }
@@ -127,6 +162,10 @@ struct LibraryView: View {
                 Button("移除", role: .destructive) {
                     guard let book = model.pendingDeletion else { return }
                     model.pendingDeletion = nil
+                    if focusedSelection?.book.id == book.id {
+                        focusedSelection = nil
+                        focusProgress = 0
+                    }
                     Task { await model.delete(book) }
                 }
             } message: {
@@ -152,6 +191,222 @@ struct LibraryView: View {
         }
     }
 
+    // MARK: - Main Bookcase Stage
+
+    private var isSearching: Bool {
+        !model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var bookcaseStage: some View {
+        GeometryReader { proxy in
+            ZStack {
+                if isSearching {
+                    searchResults(model)
+                } else {
+                    LibraryBookcaseView(
+                        model: model,
+                        focusedBookID: focusedSelection?.book.id,
+                        pendingReflectionBookID: nextActionModel.pendingReflection?.book.id,
+                        viewportSize: proxy.size,
+                        onSelectBook: { book, frame in
+                            focusedSelection = FocusedBookSelection(book: book, sourceFrame: frame)
+                        },
+                        onRequestMoveSheet: { book in
+                            bookToMove = book
+                        },
+                        onRequestDelete: { book in
+                            model.pendingDeletion = book
+                        },
+                        onPresentPendingReflection: presentReflection
+                    )
+                    .scaleEffect(1 - 0.04 * focusProgress)
+                    .blur(radius: focusProgress > 0.005 ? 16 * focusProgress : 0)
+                    .allowsHitTesting(focusedSelection == nil)
+                    .accessibilityHidden(focusedSelection != nil)
+                }
+
+                if let focused = focusedSelection {
+                    let latestBook = model.booksByID[focused.book.id] ?? focused.book
+                    FocusedBookOverlay(
+                        book: latestBook,
+                        coverImage: model.cover(for: latestBook),
+                        progress: model.progress(for: latestBook) ?? 0,
+                        sourceFrame: focused.sourceFrame,
+                        viewportSize: proxy.size,
+                        namespace: shelfTransitionNamespace,
+                        hasPendingReflection: nextActionModel.pendingReflection?.book.id == latestBook.id,
+                        focusProgress: $focusProgress,
+                        onOpenReader: {
+                            readerSelection = latestBook
+                        },
+                        onDismissComplete: {
+                            focusedSelection = nil
+                            focusProgress = 0
+                        },
+                        onPresentReflection: presentReflection,
+                        onRequestMoveSheet: {
+                            bookToMove = latestBook
+                        },
+                        onRequestDelete: {
+                            model.pendingDeletion = latestBook
+                        }
+                    )
+                    .id(focused.book.id)
+                    .zIndex(10)
+                }
+            }
+            .onAppear {
+                lastViewportWidth = Double(proxy.size.width)
+            }
+            .onChange(of: proxy.size.width) { _, newWidth in
+                lastViewportWidth = Double(newWidth)
+            }
+        }
+    }
+
+    // MARK: - Search Results (Locates Book Directly on the Bookcase)
+
+    @ViewBuilder
+    private func searchResults(_ model: LibraryModel) -> some View {
+        let matches = model.visibleBooks
+        if matches.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 26, weight: .ultraLight))
+                    .foregroundStyle(ElsepageColor.textTertiary)
+                    .accessibilityHidden(true)
+                Text("没有找到与「\(model.searchQuery)」相关的书籍")
+                    .font(.subheadline)
+                    .foregroundStyle(ElsepageColor.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.horizontal, 24)
+            .padding(.top, 140)
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 14) {
+                    ForEach(matches) { book in
+                        searchResultRow(book)
+                    }
+                }
+                .padding(.horizontal, ElsepageSpacing.page)
+                .padding(.top, 76)
+                .padding(.bottom, 120)
+            }
+        }
+    }
+
+    private func searchResultRow(_ book: Book) -> some View {
+        let rowIdx = model.rowIndex(for: book.id)
+        let progress = model.progress(for: book) ?? 0
+
+        return Button {
+            locateBookFromSearch(book)
+        } label: {
+            HStack(spacing: 14) {
+                ElsepageBookCover(
+                    image: model.cover(for: book),
+                    title: book.title,
+                    author: book.author,
+                    seed: ElsepageBookCoverMetrics.seed(for: book.id.rawValue),
+                    showsShadow: false,
+                    width: 42,
+                    cornerRadius: 4
+                )
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(book.title)
+                        .font(.system(.callout, design: .default, weight: .regular))
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .lineLimit(2)
+
+                    HStack(spacing: 8) {
+                        if let author = book.author, !author.isEmpty {
+                            Text(author)
+                                .font(.caption)
+                                .foregroundStyle(ElsepageColor.textSecondary)
+                                .lineLimit(1)
+                        }
+                        if let rowIdx {
+                            Text("第 \(rowIdx + 1) 层")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(ElsepageColor.accent)
+                        }
+                        if progress > 0 {
+                            Text("\(Int((progress * 100).rounded()))%")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(ElsepageColor.textTertiary)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "scope")
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundStyle(ElsepageColor.textTertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(ElsepageColor.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(ElsepageColor.border.opacity(0.7), lineWidth: ElsepageBorder.hairline)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                locateBookFromSearch(book)
+            } label: {
+                Label("在书架上定位", systemImage: "scope")
+            }
+            Button {
+                withAnimation(.snappy(duration: 0.2)) {
+                    showsSearch = false
+                    model.searchQuery = ""
+                }
+                readerSelection = book
+            } label: {
+                Label(progress > 0 ? "继续阅读" : "开始阅读", systemImage: "book.pages")
+            }
+            Button {
+                bookToMove = book
+            } label: {
+                Label("移至其他书架层", systemImage: "books.vertical")
+            }
+            Divider()
+            Button(role: .destructive) {
+                model.pendingDeletion = book
+            } label: {
+                Label("从书架移除", systemImage: "trash")
+            }
+        }
+        .task(id: book.id) {
+            await model.loadCover(for: book)
+        }
+        .accessibilityLabel("\(book.title)\(rowIdx.map { "，位于第 \($0 + 1) 层" } ?? "")")
+        .accessibilityHint("轻点在书架上定位这本书")
+    }
+
+    private func locateBookFromSearch(_ book: Book) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+            showsSearch = false
+            model.searchQuery = ""
+        }
+        // Trigger locate right after the bookcase view is back on screen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            model.locateBook(book.id, reason: .searchLocated)
+        }
+    }
+
+    // MARK: - Empty Library & Import Status
+
     private var emptyLibrary: some View {
         VStack(spacing: ElsepageTheme.Spacing.large) {
             Image(systemName: "books.vertical")
@@ -169,7 +424,6 @@ struct LibraryView: View {
             Button("导入 EPUB") { importing = true }
                 .buttonStyle(.borderedProminent)
                 .tint(.elsepageInteractive)
-                // A11Y-03: AA label on the accent fill in both color schemes.
                 .foregroundStyle(Color.elsepageOnInteractive)
                 .disabled(model.isImporting)
         }
@@ -189,322 +443,17 @@ struct LibraryView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var isSearching: Bool {
-        !model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func bookList(_ model: LibraryModel) -> some View {
-        GeometryReader { proxy in
-            if isSearching {
-                ScrollView {
-                    searchResults(model, width: proxy.size.width)
-                }
-                .defaultScrollAnchor(.top, for: .initialOffset)
-            } else {
-                shelfViewport(model, size: proxy.size)
-            }
-        }
-    }
-
-    private func shelfViewport(_ model: LibraryModel, size: CGSize) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(spacing: 0) {
-                    collapsedShelf(model, width: size.width, height: size.height) {
-                        scrollShelf(to: .grid, using: proxy)
-                    }
-                    .id(ShelfSection.shelf)
-
-                    if model.books.count > 1 {
-                        expandedShelf(model, width: size.width) {
-                            scrollShelf(to: .shelf, using: proxy)
-                        }
-                        .id(ShelfSection.grid)
-                    }
-                }
-            }
-            .defaultScrollAnchor(.top, for: .initialOffset)
-            .accessibilityIdentifier("library.shelf.vertical")
-        }
-    }
-
-    private func scrollShelf(to section: ShelfSection, using proxy: ScrollViewProxy) {
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.4)) {
-            proxy.scrollTo(section, anchor: .top)
-        }
-    }
-
-    // MARK: - Collapsed shelf
-
-    @ViewBuilder
-    private func collapsedShelf(
-        _ model: LibraryModel,
-        width: CGFloat,
-        height: CGFloat,
-        showGrid: @escaping () -> Void
-    ) -> some View {
-        let books = model.visibleBooks
-        let currentID = model.currentBook?.id
-        let focusIndex = books.firstIndex { $0.id == shelfFocusID }
-            ?? books.firstIndex { $0.id == currentID }
-        let stageWidth = min(420, max(0, width - 2 * ElsepageTheme.Spacing.pageInset))
-
-        VStack(spacing: 0) {
-            if let focusIndex, stageWidth > 0 {
-                // Favor larger artwork: frame the centered cover generously with
-                // one crisp spine beside it plus a glimpse of the next volume.
-                let sideCapacity = stageWidth >= 260 ? 1 : 0
-                let sideCount = min(sideCapacity, books.count / 2)
-                let sideWidth = sideCount > 0
-                    ? CGFloat(sideCount) * LibraryShelfRow.slotWidth + LibraryShelfRow.coverGap
-                    : 0
-                let edgePeek: CGFloat = sideCount > 0 && books.count > sideCount + 1 ? 24 : 0
-                let coverWidth = min(
-                    dynamicTypeSize.isAccessibilitySize ? 132 : 210,
-                    stageWidth - 2 * (sideWidth + edgePeek)
-                )
-
-                LibraryShelfRow(
-                    books: books,
-                    focusIndex: focusIndex,
-                    focusedID: $shelfFocusID,
-                    isMoving: $shelfRowMoving,
-                    width: stageWidth,
-                    coverWidth: coverWidth,
-                    model: model,
-                    namespace: shelfTransitionNamespace,
-                    open: openShelfBook,
-                    accessibilityLabel: accessibilityLabel(for:)
-                )
-
-                if books.count > 1 {
-                    shelfRuler(count: books.count, focusIndex: focusIndex)
-                        .padding(.top, 2)
-                        .padding(.bottom, 18)
-                }
-
-                shelfDetails(books[focusIndex])
-                    .padding(.horizontal, ElsepageSpacing.page)
-            }
-            if books.count > 1 {
-                allBooksButton(bookCount: books.count, action: showGrid)
-                    .padding(.horizontal, ElsepageSpacing.page)
-                    .padding(.top, 24)
-            }
-        }
-        .padding(.top, min(84, max(66, height * 0.09)))
-        .padding(.bottom, 184)
-        .frame(maxWidth: .infinity)
-    }
-
-    private func openShelfBook(_ book: Book) {
-        guard !shelfRowMoving else { return }
-        shelfFocusID = book.id
-        Haptics.bookPulled()
-        readerSelection = ReaderSelection(book: book, section: .shelf)
-    }
-
-    /// Swiss precision tick ruler echoing the active book index under the 3D shelf.
-    private func shelfRuler(count: Int, focusIndex: Int) -> some View {
-        let maxTicks = 12
-        let visibleCount = min(count, maxTicks)
-        let activeTick: Int = {
-            guard count > maxTicks else { return focusIndex }
-            let fraction = Double(focusIndex) / Double(max(1, count - 1))
-            return Int((fraction * Double(visibleCount - 1)).rounded())
-        }()
-
-        return HStack(spacing: 5) {
-            ForEach(0..<visibleCount, id: \.self) { index in
-                Capsule()
-                    .fill(index == activeTick ? ElsepageColor.accent : ElsepageColor.border)
-                    .frame(width: index == activeTick ? 18 : 5, height: 3)
-            }
-        }
-        .animation(ElsepageMotion.interactive(reduceMotion: reduceMotion), value: activeTick)
-        .accessibilityHidden(true)
-    }
-
-    /// Minimal image-first typography: a single airy serif title, plus a quiet
-    /// progress rail and numeral only once reading has begun (zero status text).
-    private func shelfDetails(_ book: Book) -> some View {
-        let progress = model.progress(for: book) ?? 0
-        let pendingBook = nextActionModel.pendingReflection?.book
-
-        return VStack(spacing: 0) {
-            Button {
-                openShelfBook(book)
-            } label: {
-                VStack(spacing: 12) {
-                    Text(book.title)
-                        .font(.system(.title3, design: .default, weight: .regular))
-                        .tracking(0.6)
-                        .foregroundStyle(ElsepageColor.textPrimary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-
-                    if progress > 0 {
-                        HStack(spacing: 10) {
-                            progressLine(progress)
-                                .frame(width: 112)
-                            Text(progressPercentText(progress))
-                                .font(.caption.weight(.medium))
-                                .monospacedDigit()
-                                .foregroundStyle(ElsepageColor.accent)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: 54, alignment: .top)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHidden(true)
-
-            if let pendingBook, pendingBook.id == book.id {
-                pendingReflectionCapsule(for: pendingBook, matchesFocus: true)
-                    .padding(.top, 10)
-            }
-        }
-    }
-
-    private func progressPercentText(_ progress: Double) -> String {
-        "\(Int((progress * 100).rounded()))%"
-    }
-
-    private func pendingReflectionCapsule(for pendingBook: Book, matchesFocus: Bool) -> some View {
-        Button(action: presentReflection) {
-            HStack(spacing: 6) {
-                Image(systemName: "square.and.pencil")
-                    .font(.caption.weight(.semibold))
-                Text(matchesFocus ? "记下刚才的想法" : "补写《\(pendingBook.title)》的想法")
-                    .font(.footnote.weight(.medium))
-                    .tracking(0.4)
-                    .lineLimit(1)
-                Image(systemName: "arrow.right")
-                    .font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(ElsepageColor.accent)
-            .padding(.horizontal, 14)
-            .frame(minHeight: ElsepageSpacing.touchTarget)
-            .background(ElsepageColor.accentSoft, in: Capsule())
-            .overlay {
-                Capsule()
-                    .stroke(ElsepageColor.accent.opacity(0.24), lineWidth: ElsepageBorder.hairline)
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(matchesFocus ? "补写上一次阅读的想法" : "补写《\(pendingBook.title)》的想法")
-    }
-
-    /// Quiet, wordless visual chevron cue into the cover gallery below.
-    private func allBooksButton(bookCount: Int, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: "chevron.compact.down")
-                .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(ElsepageColor.textTertiary.opacity(0.75))
-                .frame(width: 56, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("全部书籍")
-        .accessibilityValue("\(bookCount) 本书")
-        .accessibilityHint("滚动到书籍网格")
-    }
-
-    // MARK: - Expanded shelf
-
-    @ViewBuilder
-    private func expandedShelf(
-        _ model: LibraryModel,
-        width: CGFloat,
-        showShelf: @escaping () -> Void
-    ) -> some View {
-        let gridBooks = model.visibleBooks
-
-        VStack(alignment: .leading, spacing: 0) {
-            // Single clean hairline leading into sort and back-to-top controls;
-            // no duplicate section title below the "全部书籍" scroll cue.
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill(ElsepageColor.border.opacity(0.75))
-                    .frame(height: ElsepageBorder.hairline)
-                sortMenu
-                backToShelfButton(action: showShelf)
-            }
-            .padding(.leading, ElsepageSpacing.page)
-            .padding(.trailing, 8)
-            .padding(.top, 8)
-            .padding(.bottom, 2)
-
-            bookGrid(gridBooks, width: width)
-                .padding(.bottom, 88)
-        }
-    }
-
-    @ViewBuilder
-    private func searchResults(_ model: LibraryModel, width: CGFloat) -> some View {
-        if model.visibleBooks.isEmpty {
-            VStack(spacing: 12) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 26, weight: .ultraLight))
-                    .foregroundStyle(ElsepageColor.textTertiary)
-                    .accessibilityHidden(true)
-                Text("没有找到与「\(model.searchQuery)」相关的书籍")
-                    .font(.subheadline)
-                    .foregroundStyle(ElsepageColor.textSecondary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 24)
-            .padding(.top, 140)
-        } else {
-            bookGrid(model.visibleBooks, width: width)
-                .padding(.top, 64)
-        }
-    }
-
-    private var sortMenu: some View {
-        Menu {
-            Picker("排序", selection: $model.sortOrder) {
-                ForEach(LibrarySortOrder.allCases) { order in
-                    Text(order.title).tag(order)
-                }
-            }
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.elsepageTextSecondary)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel("排序")
-        .accessibilityValue(model.sortOrder.title)
-    }
-
-    private func backToShelfButton(action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: "chevron.up")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.elsepageTextSecondary)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("返回书架顶部")
-    }
-
-    // MARK: - Floating top glass controls & shared pieces
+    // MARK: - Floating Top Glass Controls
 
     /// Two independent floating Liquid Glass buttons (search on the left,
-    /// settings on the right) mirroring the floating bottom glass bar so the
-    /// scroll view owns the entire top of the screen.
+    /// settings on the right). No automatic sort control: the bookcase preserves
+    /// the reader's persistent manual physical arrangement.
     private var floatingShelfControls: some View {
         HStack(spacing: ElsepageSpacing.sm) {
             if showsSearch {
                 ElsepageSearchField(
                     text: $model.searchQuery,
-                    prompt: "搜索书名或作者",
+                    prompt: "搜索书名或作者，定位到书架",
                     autoFocus: true,
                     showsBackground: false
                 )
@@ -526,7 +475,7 @@ struct LibraryView: View {
                 .elsepageFloatingGlass(Circle())
                 .accessibilityLabel("结束搜索")
             } else {
-                ElsepageFloatingGlassButton(systemName: "magnifyingglass", accessibilityLabel: "搜索") {
+                ElsepageFloatingGlassButton(systemName: "magnifyingglass", accessibilityLabel: "搜索并定位书籍") {
                     withAnimation(.snappy(duration: 0.2)) { showsSearch = true }
                 }
                 Spacer(minLength: 0)
@@ -539,51 +488,8 @@ struct LibraryView: View {
         .padding(.top, 6)
     }
 
-    private func progressLine(_ progress: Double) -> some View {
-        let clamped = max(0, min(1, progress))
-        return GeometryReader { proxy in
-            Capsule()
-                .fill(ElsepageColor.surfaceSecondary)
-                .overlay(alignment: .leading) {
-                    Capsule()
-                        .fill(ElsepageColor.accent)
-                        .frame(width: proxy.size.width * clamped)
-                }
-        }
-        .frame(height: 3)
-        .accessibilityHidden(true)
-    }
+    // MARK: - Pending Reflection
 
-    private func bookGrid(_ books: [Book], width: CGFloat) -> some View {
-        LibraryGridView(
-            books: books,
-            cover: { model.cover(for: $0) },
-            progress: { model.progress(for: $0) },
-            transitionNamespace: gridTransitionNamespace,
-            openBook: { readerSelection = ReaderSelection(book: $0, section: .grid) },
-            loadCover: { await model.loadCover(for: $0) },
-            requestDelete: { model.pendingDeletion = $0 },
-            onSwap: { model.swapBooks($0, with: $1) },
-            onDragChange: { model.isDraggingBook = $0 },
-            trashZone: model.trashZoneFrame,
-            moveBook: { model.moveBook($0.id, by: $1) },
-            accessibilityLabel: { accessibilityLabel(for: $0) },
-            containerWidth: width
-        )
-    }
-
-    private func accessibilityLabel(for book: Book) -> String {
-        LibraryBookAccessibility.label(
-            title: book.title,
-            author: book.author,
-            statsLine: model.statsLine(for: book),
-            progress: model.progress(for: book)
-        )
-    }
-
-    /// Presents the reflection the reader offered at the end of a session and
-    /// the user has not written yet. Closing it without saving skips this
-    /// session for the current run only; the card returns on the next launch.
     private func presentReflection() {
         guard let pending = nextActionModel.pendingReflection,
               let locator = pending.session.endLocator else { return }
@@ -604,7 +510,113 @@ struct LibraryView: View {
     }
 }
 
-/// The cover-to-reader zoom source. The shelf only attaches it to the centered book.
+/// Accessible & menu-driven sheet for moving a book to the rightmost slot of any
+/// bookcase tier (or opening a new bottom tier), enforcing the exact same physical
+/// width capacity rule as drag-and-drop.
+private struct MoveBookTierSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let book: Book
+    @Bindable var model: LibraryModel
+    let usableRowWidth: Double
+
+    @State private var fullRowFeedback: Int?
+
+    var body: some View {
+        let layout = model.bookcaseLayout
+        let currentRow = layout.rowIndex(of: book.id)
+        let lookup = model.booksByID
+
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(Array(layout.rows.enumerated()), id: \.offset) { rowIndex, bookIDs in
+                        let isCurrent = rowIndex == currentRow
+                        let canFit = isCurrent || layout.canFit(
+                            book,
+                            inRow: rowIndex,
+                            booksByID: lookup,
+                            usableRowWidth: usableRowWidth
+                        )
+                        Button {
+                            if isCurrent {
+                                dismiss()
+                            } else if canFit {
+                                let result = model.moveBook(book.id, toRow: rowIndex, usableWidth: usableRowWidth)
+                                if case .moved = result {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    model.locateBook(book.id, reason: .searchLocated)
+                                    dismiss()
+                                }
+                            } else {
+                                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                                fullRowFeedback = rowIndex
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("第 \(rowIndex + 1) 层")
+                                        .font(.body)
+                                        .foregroundStyle(ElsepageColor.textPrimary)
+                                    Text("\(bookIDs.count) 本书")
+                                        .font(.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(ElsepageColor.textSecondary)
+                                }
+                                Spacer()
+                                if isCurrent {
+                                    Text("当前所在层")
+                                        .font(.caption)
+                                        .foregroundStyle(ElsepageColor.textTertiary)
+                                } else if !canFit {
+                                    Text("这一层放不下")
+                                        .font(.caption)
+                                        .foregroundStyle(ElsepageColor.textSecondary)
+                                } else {
+                                    Text("放到最右")
+                                        .font(.caption)
+                                        .foregroundStyle(ElsepageColor.accent)
+                                }
+                            }
+                            .opacity(canFit ? 1 : 0.55)
+                        }
+                    }
+
+                    Button {
+                        let target = layout.rows.count
+                        let result = model.moveBook(book.id, toRow: target, usableWidth: usableRowWidth)
+                        if case .moved = result {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            model.locateBook(book.id, reason: .searchLocated)
+                        }
+                        dismiss()
+                    } label: {
+                        Label("放到新的一层（第 \(layout.rows.count + 1) 层）", systemImage: "plus")
+                            .foregroundStyle(ElsepageColor.accent)
+                    }
+                } header: {
+                    Text("将《\(book.title)》移至")
+                } footer: {
+                    if let fullRow = fullRowFeedback {
+                        Text("第 \(fullRow + 1) 层的剩余宽度放不下这本书，可选择其他层或新建一层。")
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(ElsepageColor.canvas)
+            .navigationTitle("调整书架层位")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+/// The cover-to-reader zoom source attached to the focused cover.
 struct ZoomSource<ID: Hashable>: ViewModifier {
     let id: ID
     let namespace: Namespace.ID

@@ -31,6 +31,9 @@ struct AppShell: View {
     /// shell cannot see it through `readerDestination`. This flag lets the shelf
     /// tell the shell to give the reader the whole screen (see `bottomBar`).
     @State private var shelfReaderVisible = false
+    /// Continuous `[0, 1]` depth-of-field focus progress from `LibraryView`, used
+    /// to fade the bottom split bar out smoothly without changing `safeAreaInset`.
+    @State private var shelfFocusProgress: CGFloat = 0
 
     var body: some View {
         TabView(selection: $selection) {
@@ -39,7 +42,8 @@ struct AppShell: View {
                 settings: settings,
                 achievements: achievements,
                 importRequest: $importRequested,
-                readerVisible: $shelfReaderVisible
+                readerVisible: $shelfReaderVisible,
+                focusProgress: $shelfFocusProgress
             )
             .toolbar(.hidden, for: .tabBar)
             .tabItem { Label(AppTab.library.title, systemImage: AppTab.library.symbol) }
@@ -80,7 +84,12 @@ struct AppShell: View {
             // through `shelfReaderVisible`; the cover path through
             // `readerDestination`.
             if !keyboardVisible, !shelfReaderVisible, readerDestination == nil {
+                let isLibraryFocused = selection == .library && shelfFocusProgress > 0.01
                 bottomBar
+                    .opacity(selection == .library ? Double(max(0, 1 - shelfFocusProgress)) : 1)
+                    .offset(y: selection == .library ? 12 * shelfFocusProgress : 0)
+                    .allowsHitTesting(!(selection == .library && shelfFocusProgress > 0.05))
+                    .accessibilityHidden(isLibraryFocused)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
