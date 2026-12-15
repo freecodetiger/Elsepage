@@ -224,10 +224,14 @@ struct LibraryView: View {
 
     private var bookcaseStage: some View {
         GeometryReader { proxy in
+            let fullScreenSize = CGSize(
+                width: proxy.size.width,
+                height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+            )
             ZStack {
                 if isSearching {
+                    ElsepageColor.canvas.ignoresSafeArea()
                     searchResults(model)
-                        .padding(.top, proxy.safeAreaInsets.top)
                 } else {
                     Bookcase3DSceneView(
                         model: model,
@@ -237,7 +241,7 @@ struct LibraryView: View {
                         progressSnapshot: model.readingProgress,
                         highlightToken: model.highlightedBook?.token,
                         focusedBookID: focusedSelection?.book.id,
-                        viewportSize: proxy.size,
+                        viewportSize: fullScreenSize,
                         onSelectBook: { book, frame in
                             model.clearHighlight()
                             focusedSelection = FocusedBookSelection(book: book, sourceFrame: frame)
@@ -248,6 +252,7 @@ struct LibraryView: View {
                             model.isDraggingBook = dragging
                         }
                     )
+                    .ignoresSafeArea()
                     .scaleEffect(1 - 0.04 * focusProgress)
                     .blur(radius: focusProgress > 0.005 ? 16 * focusProgress : 0)
                     .allowsHitTesting(focusedSelection == nil)
@@ -273,7 +278,7 @@ struct LibraryView: View {
                                 .elsepageFloatingGlass(Capsule())
                             }
                             .buttonStyle(.plain)
-                            .padding(.bottom, 108)
+                            .padding(.bottom, 14)
                         }
                         .opacity(Double(max(0, 1 - focusProgress)))
                         .allowsHitTesting(focusProgress < 0.05)
@@ -321,7 +326,6 @@ struct LibraryView: View {
                 lastViewportWidth = Double(newWidth)
             }
         }
-        .ignoresSafeArea()
     }
 
     // MARK: - Search Results (Locates Book Directly on the Bookcase)
@@ -342,7 +346,7 @@ struct LibraryView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, 24)
-            .padding(.top, 140)
+            .padding(.top, 120)
         } else {
             ScrollView {
                 LazyVStack(spacing: 14) {
@@ -351,8 +355,8 @@ struct LibraryView: View {
                     }
                 }
                 .padding(.horizontal, ElsepageSpacing.page)
-                .padding(.top, 76)
-                .padding(.bottom, 120)
+                .padding(.top, 66)
+                .padding(.bottom, 28)
             }
         }
     }

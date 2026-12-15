@@ -54,10 +54,11 @@ struct FocusedBookOverlay: View {
         guard sourceFrame.width > 0, sourceFrame.height > 0 else {
             return CGSize(width: 0, height: 32)
         }
+        let localMidY = sourceFrame.midY - topSafeAreaInset
         let targetCenterY = viewportSize.height * 0.44
         return CGSize(
             width: sourceFrame.midX - viewportSize.width / 2,
-            height: sourceFrame.midY - targetCenterY
+            height: localMidY - targetCenterY
         )
     }
 
@@ -164,7 +165,7 @@ struct FocusedBookOverlay: View {
                     .accessibilityLabel("更多书籍选项")
                 }
                 .padding(.horizontal, ElsepageSpacing.page)
-                .padding(.top, topSafeAreaInset + 6)
+                .padding(.top, 6)
                 Spacer(minLength: 0)
             }
             .opacity(presented ? Double(max(0, 1 - dismissRatio * 1.4)) : 0)
