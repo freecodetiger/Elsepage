@@ -29,6 +29,13 @@ final class Perf {
         case streamDelta         // 流式可见批次刷新：合并+剥 citation
         case markdownRender      // AgentMarkdownText 单次 body 渲染（整串解析+重建）
         case textMeasure         // FitTextView 单次全量测量（boundingRect）
+        case shelfTapRaycast     // 3D 书架点击射线命中+屏幕投影
+        case shelfFocusCoverBake // 聚焦封面纹理烘焙/取缓存
+        case shelfFocusBlurSetup // 聚焦光学模糊初始化
+        case shelfFocusBlurUpdate // 聚焦光学模糊逐帧 updateUIView
+        case shelfFocusSync      // 聚焦切换期间 3D 书柜 sync
+        case shelfFocusOpenFrame // 书架→聚焦展开动画单帧间隔（CADisplayLink）
+        case shelfFocusDismissFrame // 聚焦→归架动画单帧间隔（CADisplayLink）
     }
 
     struct Sample {
@@ -58,6 +65,21 @@ final class Perf {
     private var probeGeneration = 0
     private let epoch = ProcessInfo.processInfo.systemUptime
 
+    // Short-lived CADisplayLink frame-rate burst sampler (zero background polling).
+    private struct FrameBurst {
+        let label: String
+        let key: Key
+        let triggerTime: CFTimeInterval
+        let endTime: CFTimeInterval
+        var lastTimestamp: CFTimeInterval?
+        var firstFrameGapMS: Double?
+        var frameIntervalsMS: [Double] = []
+        var blurUpdateCount: Int = 0
+        var syncCount: Int = 0
+    }
+    private var activeFrameBurst: FrameBurst?
+    private var frameBurstLink: CADisplayLink?
+
     /// Bounded, content-free timeline. No input, book text, URLs or credentials.
     func event(_ name: String) {
         guard isEnabled else { return }
@@ -68,12 +90,97 @@ final class Perf {
 
     func reset() {
         probeGeneration += 1
+        stopFrameBurst(emitReport: false)
         samples.removeAll()
         events.removeAll()
         lastEditBeganAt = nil
         keyboardWillShowAt = nil
         peakAliveTextViews = aliveTextViews
         event("capture.reset")
+    }
+
+    /// Starts a short-lived 120Hz `CADisplayLink` frame-time probe for a specific UI
+    /// transition (e.g. `shelf.focus.open` / `shelf.focus.dismiss`), reporting exact
+    /// avgFPS, minFPS, first-frame stall, P50/P95/max frame time, and 60Hz/120Hz hitch counts.
+    func startFrameBurst(label: String, key: Key, duration: CFTimeInterval = 0.48) {
+        guard isEnabled else { return }
+        stopFrameBurst(emitReport: true)
+        let now = CACurrentMediaTime()
+        activeFrameBurst = FrameBurst(
+            label: label,
+            key: key,
+            triggerTime: now,
+            endTime: now + duration
+        )
+        let link = CADisplayLink(target: self, selector: #selector(handleFrameBurstTick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        frameBurstLink = link
+        event("fps.burst.start \(label) window=\(Int(duration * 1000))ms")
+    }
+
+    func noteFrameBurstBlurUpdate() {
+        guard isEnabled, activeFrameBurst != nil else { return }
+        activeFrameBurst?.blurUpdateCount += 1
+    }
+
+    func noteFrameBurstSync() {
+        guard isEnabled, activeFrameBurst != nil else { return }
+        activeFrameBurst?.syncCount += 1
+    }
+
+    @objc private func handleFrameBurstTick(_ link: CADisplayLink) {
+        guard var burst = activeFrameBurst else {
+            stopFrameBurst(emitReport: false)
+            return
+        }
+        let ts = link.timestamp
+        if burst.firstFrameGapMS == nil {
+            burst.firstFrameGapMS = max(0, (ts - burst.triggerTime) * 1000)
+        }
+        if let prev = burst.lastTimestamp {
+            let dtMS = max(0.1, (ts - prev) * 1000)
+            burst.frameIntervalsMS.append(dtMS)
+            var sample = samples[burst.key] ?? Sample()
+            sample.add(dtMS)
+            samples[burst.key] = sample
+        }
+        burst.lastTimestamp = ts
+        activeFrameBurst = burst
+
+        if CACurrentMediaTime() >= burst.endTime {
+            stopFrameBurst(emitReport: true)
+        }
+    }
+
+    private func stopFrameBurst(emitReport: Bool) {
+        frameBurstLink?.invalidate()
+        frameBurstLink = nil
+        guard let burst = activeFrameBurst else { return }
+        activeFrameBurst = nil
+        guard emitReport else { return }
+
+        let dts = burst.frameIntervalsMS
+        guard !dts.isEmpty else {
+            event("fps.burst.done \(burst.label) frames=0")
+            return
+        }
+        let sorted = dts.sorted()
+        let count = dts.count
+        let sum = dts.reduce(0, +)
+        let mean = sum / Double(count)
+        let p50 = sorted[min(count - 1, Int(Double(count) * 0.50))]
+        let p95 = sorted[min(count - 1, Int(Double(count) * 0.95))]
+        let maxDT = sorted.last ?? mean
+        let avgFPS = 1000.0 / max(0.1, mean)
+        let minFPS = 1000.0 / max(0.1, maxDT)
+        let hitches120 = dts.filter { $0 > 10.5 }.count
+        let hitches60 = dts.filter { $0 > 18.0 }.count
+        let firstGap = burst.firstFrameGapMS ?? 0
+        event(String(
+            format: "fps.burst.done %@ frames=%d avgFPS=%.1f minFPS=%.1f firstGap=%.1fms p50=%.1fms p95=%.1fms max=%.1fms miss120=%d miss60=%d blurUpdates=%d syncs=%d",
+            burst.label, count, avgFPS, minFPS, firstGap, p50, p95, maxDT, hitches120, hitches60, burst.blurUpdateCount, burst.syncCount
+        ))
     }
 
     /// Short-lived probe, restarted by each interaction; no background polling.
@@ -202,6 +309,13 @@ final class Perf {
         case .streamDelta: "streamDelta"
         case .markdownRender: "markdownRender"
         case .textMeasure: "textMeasure"
+        case .shelfTapRaycast: "shelfTapRaycast"
+        case .shelfFocusCoverBake: "shelfFocusCoverBake"
+        case .shelfFocusBlurSetup: "shelfFocusBlurSetup"
+        case .shelfFocusBlurUpdate: "shelfFocusBlurUpdate"
+        case .shelfFocusSync: "shelfFocusSync"
+        case .shelfFocusOpenFrame: "shelfFocusOpenFrame"
+        case .shelfFocusDismissFrame: "shelfFocusDismissFrame"
         }
     }
 
@@ -305,6 +419,13 @@ extension Perf {
             .streamDelta: "流式可见批次刷新（模型侧）",
             .markdownRender: "Markdown 单次渲染",
             .textMeasure: "单次全量测量",
+            .shelfTapRaycast: "书架点击 3D 射线命中+投影",
+            .shelfFocusCoverBake: "聚焦封面纹理烘焙/缓存命中",
+            .shelfFocusBlurSetup: "聚焦光学模糊初始化",
+            .shelfFocusBlurUpdate: "聚焦光学模糊单帧 updateUIView",
+            .shelfFocusSync: "聚焦期间 3D 书柜 sync",
+            .shelfFocusOpenFrame: "书架→聚焦展开帧间隔（ms）",
+            .shelfFocusDismissFrame: "聚焦→归架帧间隔（ms）",
         ]
         return Key.allCases.compactMap { key in
             guard let sample = samples[key] else { return nil }

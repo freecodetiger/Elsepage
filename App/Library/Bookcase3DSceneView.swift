@@ -240,6 +240,10 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             // Never tear down the 3D scene while a book is actively held in the user's hand.
             if activeDrag != nil { return }
 
+            let syncInterval = Perf.shared.begin(.shelfFocusSync)
+            Perf.shared.noteFrameBurstSync()
+            defer { Perf.shared.end(syncInterval) }
+
             let usablePt = BookSpineMetrics.usableRowWidth(forViewportWidth: Double(viewportSize.width))
             lastUsableWidthPt = usablePt
             model.reconcileBookcaseLayout(usableWidth: usablePt)
@@ -1371,13 +1375,16 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
             guard recognizer.state == .ended, activeDrag == nil, let host else { return }
             let point = recognizer.location(in: host.arView)
-            guard let hitEntity = host.arView.entity(at: point) else { return }
-
-            guard let bookID = resolveBookID(from: hitEntity),
-                  let book = currentBooksByID[bookID]
-            else { return }
-
-            let projectedRect = projectBookRect(bookID: bookID, in: host.arView, fallbackCenter: point)
+            let hitResult: (Book, CGRect)? = Perf.shared.timed(.shelfTapRaycast) {
+                guard let hitEntity = host.arView.entity(at: point),
+                      let bookID = resolveBookID(from: hitEntity),
+                      let book = currentBooksByID[bookID]
+                else { return nil }
+                let projectedRect = projectBookRect(bookID: bookID, in: host.arView, fallbackCenter: point)
+                return (book, projectedRect)
+            }
+            guard let (book, projectedRect) = hitResult else { return }
+            Perf.shared.startFrameBurst(label: "shelf.focus.open", key: .shelfFocusOpenFrame, duration: 0.48)
             onSelectBook(book, projectedRect)
         }
 

@@ -152,14 +152,16 @@ struct FocusedBookOverlay: View {
     }
 
     private var focusedCover: some View {
-        let baked = ShelfCoverTextureCache.texture(
-            for: book,
-            image: coverImage,
-            seed: seed,
-            width: coverWidth,
-            cornerRadius: cornerRadius,
-            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
-        )
+        let baked = Perf.shared.timed(.shelfFocusCoverBake) {
+            ShelfCoverTextureCache.texture(
+                for: book,
+                image: coverImage,
+                seed: seed,
+                width: coverWidth,
+                cornerRadius: cornerRadius,
+                isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+            )
+        }
 
         return ZStack(alignment: .bottom) {
             // Pre-baked ultra-soft floating studio shadow beneath the held book
@@ -318,6 +320,7 @@ struct FocusedBookOverlay: View {
     private func dismissAnimated() {
         guard !isDismissing else { return }
         isDismissing = true
+        Perf.shared.startFrameBurst(label: "shelf.focus.dismiss", key: .shelfFocusDismissFrame, duration: 0.44)
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         let duration: Double = reduceMotion ? 0.18 : 0.30
         withAnimation(.easeOut(duration: duration)) {
@@ -380,8 +383,11 @@ private struct OpticalBlurRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UIVisualEffectView, context: Context) {
-        context.coordinator.configure(view: uiView, isDark: isDark)
-        context.coordinator.setIntensity(intensity)
+        Perf.shared.noteFrameBurstBlurUpdate()
+        Perf.shared.timed(.shelfFocusBlurUpdate) {
+            context.coordinator.configure(view: uiView, isDark: isDark)
+            context.coordinator.setIntensity(intensity)
+        }
     }
 
     static func dismantleUIView(_ uiView: UIVisualEffectView, coordinator: Coordinator) {
@@ -395,15 +401,17 @@ private struct OpticalBlurRepresentable: UIViewRepresentable {
 
         func configure(view: UIVisualEffectView, isDark: Bool) {
             guard configuredDark != isDark || animator == nil else { return }
-            teardown()
-            configuredDark = isDark
-            view.effect = nil
-            let style: UIBlurEffect.Style = isDark ? .systemThinMaterialDark : .systemThinMaterialLight
-            let anim = UIViewPropertyAnimator(duration: 1.0, curve: .linear) { [weak view] in
-                view?.effect = UIBlurEffect(style: style)
+            Perf.shared.timed(.shelfFocusBlurSetup) {
+                teardown()
+                configuredDark = isDark
+                view.effect = nil
+                let style: UIBlurEffect.Style = isDark ? .systemThinMaterialDark : .systemThinMaterialLight
+                let anim = UIViewPropertyAnimator(duration: 1.0, curve: .linear) { [weak view] in
+                    view?.effect = UIBlurEffect(style: style)
+                }
+                anim.pausesOnCompletion = true
+                animator = anim
             }
-            anim.pausesOnCompletion = true
-            animator = anim
         }
 
         func setIntensity(_ value: CGFloat) {
