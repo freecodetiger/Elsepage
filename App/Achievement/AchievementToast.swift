@@ -12,15 +12,14 @@ struct AchievementToast: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            icon
-                .font(.title3)
-                .foregroundStyle(ElsepageColor.accent)
-                .frame(width: 36, height: 36)
-                .background(ElsepageColor.accentSoft, in: Circle())
+            exLibrisStamp
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("解锁成就").font(.caption2).foregroundStyle(ElsepageColor.textTertiary)
-                Text(achievement.title).font(.subheadline.weight(.semibold)).foregroundStyle(ElsepageColor.textPrimary)
+                Text("藏书票 · 新印").font(ElsepageFont.studyMeta).tracking(0.4).foregroundStyle(ElsepageColor.textTertiary)
+                Text(achievement.title)
+                    .font(ElsepageFont.studyExLibrisTitle)
+                    .tracking(0.6)
+                    .foregroundStyle(ElsepageColor.textPrimary)
                 Text(achievement.blurb).font(.caption).foregroundStyle(ElsepageColor.textSecondary)
             }
             Spacer(minLength: 8)
@@ -41,8 +40,24 @@ struct AchievementToast: View {
         // A11Y-02: the toast is transient and non-blocking, so VoiceOver users
         // get the unlock as an announcement (P1: reading is never interrupted).
         .onAppear {
-            UIAccessibility.post(notification: .announcement, argument: "解锁成就：\(achievement.title)")
+            UIAccessibility.post(notification: .announcement, argument: "新得藏书票：\(achievement.title)")
         }
+    }
+
+    /// Miniature double-framed Ex Libris stamp.
+    private var exLibrisStamp: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline)
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .stroke(ElsepageColor.accent.opacity(0.4), lineWidth: ElsepageBorder.hairline)
+                .padding(3)
+            icon
+                .font(.system(size: 16, weight: .light))
+                .foregroundStyle(ElsepageColor.accent)
+        }
+        .frame(width: 34, height: 42)
+        .background(ElsepageColor.surface, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
     }
 
     /// Achievement moment (PRD §10.3): a single bounce on the badge icon;
@@ -78,7 +93,7 @@ struct AchievementToastOverlay: ViewModifier {
 
     @MainActor
     private func present(_ record: AchievementRecord) {
-        Haptics.achievementUnlocked()
+        Haptics.exLibrisStamped()
         Task { [weak achievements] in
             try? await Task.sleep(for: .seconds(3))
             await MainActor.run { achievements?.dismissPending() }

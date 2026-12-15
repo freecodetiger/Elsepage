@@ -112,13 +112,12 @@ struct MyMindView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                ElsepageColor.canvas.ignoresSafeArea()
                 stateView
             }
+            .studyPaperCanvas()
             .overlay(alignment: .top) {
                 floatingControls
             }
-            .background(ElsepageColor.canvas.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             // 看法沉淀 (PRD §10.3): the first memories forming (and the empty state
             // handing over to them) land as a quiet cross-fade.
@@ -301,18 +300,21 @@ struct MyMindView: View {
     }
 
     private var masthead: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("我的")
-                .font(ElsepageFont.cjkPageTitle)
-                .tracking(0.5)
-                .foregroundStyle(ElsepageColor.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            if totalActiveCount > 0 {
-                Text(String(format: "%02d", totalActiveCount))
-                    .font(.footnote.weight(.regular).monospacedDigit())
-                    .foregroundStyle(ElsepageColor.textTertiary)
-                    .accessibilityLabel("共 \(totalActiveCount) 条沉淀")
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("我的")
+                    .font(ElsepageFont.studyPageTitle)
+                    .tracking(0.8)
+                    .foregroundStyle(ElsepageColor.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                if totalActiveCount > 0 {
+                    Text("\(totalActiveCount) 条")
+                        .font(ElsepageFont.studyMeta)
+                        .tracking(0.2)
+                        .foregroundStyle(ElsepageColor.textTertiary)
+                        .accessibilityLabel("共 \(totalActiveCount) 条沉淀")
+                }
             }
         }
     }
@@ -343,13 +345,13 @@ struct MyMindView: View {
             }
         } label: {
             VStack(spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(title)
-                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                        .font(isSelected ? ElsepageFont.studyControl : Font.system(.subheadline, weight: .regular))
                         .foregroundStyle(isSelected ? ElsepageColor.textPrimary : ElsepageColor.textSecondary)
                     if count > 0 {
-                        Text("\(count)")
-                            .font(.caption2.monospacedDigit())
+                        Text("· \(count)")
+                            .font(ElsepageFont.studyMeta)
                             .foregroundStyle(isSelected ? ElsepageColor.accent : ElsepageColor.textTertiary)
                     }
                 }
@@ -357,11 +359,11 @@ struct MyMindView: View {
                 .padding(.horizontal, 2)
 
                 ZStack {
-                    Color.clear.frame(height: 2)
+                    Color.clear.frame(height: 1.5)
                     if isSelected {
                         Capsule()
                             .fill(ElsepageColor.accent)
-                            .frame(height: 2)
+                            .frame(height: 1.5)
                             .matchedGeometryEffect(id: "mindFacetBar", in: facetNamespace)
                     }
                 }
@@ -389,14 +391,13 @@ struct MyMindView: View {
     @ViewBuilder private var thoughtsFacet: some View {
         if model.thoughts.isEmpty {
             facetEmptyState(
-                symbol: "sparkle",
-                title: "还没有成形的看法",
-                hint: "读后的反复思索，会在这里慢慢清晰"
+                title: "看法会在反复阅读中慢慢长出来。",
+                hint: "每次读后反思，页外会帮你把散落的灵感收拢成章。"
             )
         } else if filteredThoughts.isEmpty {
             searchEmptyState
         } else {
-            VStack(spacing: ElsepageCJK.cardSpacing) {
+            VStack(spacing: 0) {
                 ForEach(filteredThoughts, id: \.id) { thought in
                     MindThoughtCard(thought: thought) {
                         Haptics.cardExpanded()
@@ -412,14 +413,13 @@ struct MyMindView: View {
     @ViewBuilder private var questionsFacet: some View {
         if model.questions.isEmpty {
             facetEmptyState(
-                symbol: "questionmark.circle",
-                title: "还没有留存的问题",
-                hint: "阅读中悬而未决的疑问，会停在这里"
+                title: "此刻还没有悬而未决的问题。",
+                hint: "那些一时没有答案的追问，会安静留在这里等你重逢。"
             )
         } else if filteredQuestions.isEmpty {
             searchEmptyState
         } else {
-            VStack(spacing: ElsepageCJK.cardSpacing) {
+            VStack(spacing: 0) {
                 ForEach(filteredQuestions, id: \.id) { question in
                     MindQuestionCard(question: question) {
                         Haptics.cardExpanded()
@@ -435,16 +435,15 @@ struct MyMindView: View {
     @ViewBuilder private var memoriesFacet: some View {
         if model.activeMemories.isEmpty && model.retiredMemories.isEmpty {
             facetEmptyState(
-                symbol: "bookmark",
-                title: "还没有长期记忆",
-                hint: "经你确认的观点与偏好，会在这里沉淀"
+                title: "书房还没有记下关于你的偏好与脉络。",
+                hint: "随着对话累积，长期记忆会自动沉淀，并随时由你修订。"
             )
         } else if filteredActiveMemories.isEmpty && filteredRetiredMemories.isEmpty {
             searchEmptyState
         } else {
             VStack(alignment: .leading, spacing: 20) {
                 if !filteredActiveMemories.isEmpty {
-                    VStack(spacing: ElsepageCJK.cardSpacing) {
+                    VStack(spacing: 0) {
                         ForEach(filteredActiveMemories, id: \.id) { memory in
                             row(for: memory)
                         }
@@ -477,7 +476,7 @@ struct MyMindView: View {
                         .accessibilityLabel("已失效记忆 \(filteredRetiredMemories.count) 条")
 
                         if showsRetiredMemories {
-                            VStack(spacing: 10) {
+                            VStack(spacing: 0) {
                                 ForEach(filteredRetiredMemories, id: \.id) { memory in
                                     row(for: memory)
                                 }
@@ -491,30 +490,30 @@ struct MyMindView: View {
     }
 
     private var searchEmptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 26, weight: .ultraLight))
-                .foregroundStyle(ElsepageColor.textTertiary)
-                .accessibilityHidden(true)
-            Text("没有找到与「\(normalizedQuery)」相关的内容")
-                .font(.subheadline)
-                .foregroundStyle(ElsepageColor.textSecondary)
+        VStack(spacing: 10) {
+            Text("书房里暂未翻到与「\(normalizedQuery)」相关的痕迹。")
+                .font(ElsepageFont.studyEmptyWhisper)
+                .tracking(0.5)
+                .lineSpacing(8)
+                .foregroundStyle(ElsepageColor.textPrimary)
                 .multilineTextAlignment(.center)
+            Text("换一个词，或回书架慢慢翻找。")
+                .font(.footnote)
+                .foregroundStyle(ElsepageColor.textTertiary)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 88)
         .padding(.horizontal, 24)
     }
 
-    private func facetEmptyState(symbol: String, title: String, hint: String) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 26, weight: .ultraLight))
-                .foregroundStyle(ElsepageColor.textTertiary)
-                .accessibilityHidden(true)
+    private func facetEmptyState(title: String, hint: String) -> some View {
+        VStack(spacing: 10) {
             Text(title)
-                .font(ElsepageFont.cjkCardLead)
-                .foregroundStyle(ElsepageColor.textSecondary)
+                .font(ElsepageFont.studyEmptyWhisper)
+                .tracking(0.5)
+                .lineSpacing(8)
+                .foregroundStyle(ElsepageColor.textPrimary)
+                .multilineTextAlignment(.center)
             Text(hint)
                 .font(.footnote)
                 .foregroundStyle(ElsepageColor.textTertiary)
@@ -528,56 +527,39 @@ struct MyMindView: View {
     // MARK: - Achievements Gallery
 
     private var achievementsDestination: some View {
-        let unlockedDefinitions = Achievement.all.filter { definition in
-            achievements.unlocked.contains { $0.id == definition.id }
-        }
+        let unlockedDates = Dictionary(
+            achievements.unlocked.map { ($0.id, $0.unlockedAt) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let columns = [
-            GridItem(.flexible(), spacing: 12),
-            GridItem(.flexible(), spacing: 12)
+            GridItem(.flexible(), spacing: 14),
+            GridItem(.flexible(), spacing: 14)
         ]
 
         return ScrollView {
-            if unlockedDefinitions.isEmpty {
-                facetEmptyState(
-                    symbol: "rosette",
-                    title: "还没有解锁成就",
-                    hint: "读完并留下想法后，徽章会在这里亮起"
-                )
-                .padding(.top, 40)
-            } else {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(unlockedDefinitions) { definition in
-                        let unlockedAt = achievements.unlocked.first(where: { $0.id == definition.id })?.unlockedAt
-                        VStack(spacing: 12) {
-                            Image(systemName: definition.systemImage)
-                                .font(.system(size: 22, weight: .regular))
-                                .foregroundStyle(ElsepageColor.accent)
-                                .frame(width: 48, height: 48)
-                                .background(ElsepageColor.accentSoft, in: Circle())
-                            Text(definition.title)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(ElsepageColor.textPrimary)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(2)
-                            if let unlockedAt {
-                                Text(ElsepageDateFormat.compactMonthDay(unlockedAt))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(ElsepageColor.textTertiary)
-                                    .accessibilityLabel(ElsepageDateFormat.shortDate(unlockedAt))
-                            }
-                        }
-                        .padding(.vertical, 20)
-                        .padding(.horizontal, 12)
-                        .frame(maxWidth: .infinity)
-                        .elsepageCardSurface(radius: 14)
-                        .accessibilityElement(children: .combine)
+            VStack(alignment: .leading, spacing: 16) {
+                Text("EX LIBRIS · 已收藏 \(unlockedDates.count) / \(Achievement.all.count) 枚")
+                    .font(ElsepageFont.studyMeta)
+                    .tracking(0.6)
+                    .foregroundStyle(ElsepageColor.textTertiary)
+                    .padding(.horizontal, ElsepageSpacing.page)
+
+                LazyVGrid(columns: columns, spacing: 14) {
+                    ForEach(Array(Achievement.all.enumerated()), id: \.element.id) { index, definition in
+                        ExLibrisPlate(
+                            definition: definition,
+                            unlockedAt: unlockedDates[definition.id],
+                            accent: index.isMultiple(of: 2) ? ElsepageColor.facetThought : ElsepageColor.facetMemory
+                        )
                     }
                 }
-                .padding(ElsepageSpacing.page)
+                .padding(.horizontal, ElsepageSpacing.page)
             }
+            .padding(.top, 8)
+            .padding(.bottom, 32)
         }
-        .background(ElsepageColor.canvas.ignoresSafeArea())
-        .navigationTitle("成就")
+        .studyPaperCanvas()
+        .navigationTitle("藏书票")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
     }
@@ -724,48 +706,62 @@ private struct MindThoughtCard: View {
     let thought: Thought
     let action: () -> Void
 
-    private var stageDotColor: Color {
+    @ViewBuilder private var stageDot: some View {
         switch thought.stage {
-        case .stable, .evolving: ElsepageColor.accent
-        case .reconsidering: ElsepageColor.textSecondary
-        case .emerging, .archived: ElsepageColor.textTertiary
+        case .stable:
+            Circle()
+                .fill(ElsepageColor.facetThought)
+                .frame(width: 6, height: 6)
+        case .evolving:
+            Circle()
+                .fill(ElsepageColor.facetThought.opacity(0.55))
+                .frame(width: 6, height: 6)
+        case .reconsidering:
+            Circle()
+                .stroke(ElsepageColor.facetThought, lineWidth: 1.2)
+                .frame(width: 6, height: 6)
+        case .emerging:
+            Circle()
+                .stroke(ElsepageColor.facetThought.opacity(0.6), lineWidth: 1)
+                .frame(width: 6, height: 6)
+        case .archived:
+            Circle()
+                .stroke(ElsepageColor.textTertiary.opacity(0.6), lineWidth: 1)
+                .frame(width: 6, height: 6)
         }
     }
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 6) {
-                    Circle()
-                        .fill(stageDotColor)
-                        .frame(width: 5.5, height: 5.5)
-                        .accessibilityHidden(true)
-                    Text(brainStageLabel(thought.stage))
-                        .font(ElsepageFont.cjkMeta)
-                        .foregroundStyle(ElsepageColor.textTertiary)
-                    Spacer(minLength: 8)
-                    Text(ElsepageDateFormat.compactMonthDay(thought.updatedAt))
-                        .font(ElsepageFont.cjkMeta.monospacedDigit())
-                        .foregroundStyle(ElsepageColor.textTertiary)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(ElsepageColor.textTertiary.opacity(0.6))
-                        .accessibilityHidden(true)
-                }
+            HStack(alignment: .top, spacing: 10) {
+                stageDot
+                    .padding(.top, 6)
+                    .accessibilityHidden(true)
 
-                // Single-layer CJK card: statement opens cleanly in detail so
-                // multiple Hanzi tiers never compete inside one list tile.
+                // Single-layer row: statement opens in detail so multiple Hanzi
+                // tiers never compete inside one journal entry.
                 Text(thought.title)
-                    .font(ElsepageFont.cjkCardLead)
-                    .lineSpacing(ElsepageCJK.leadLineSpacing)
+                    .font(ElsepageFont.studyIndexTitle)
+                    .lineSpacing(6)
                     .foregroundStyle(ElsepageColor.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text(ElsepageDateFormat.compactMonthDay(thought.updatedAt))
+                    .font(ElsepageFont.studyMeta)
+                    .foregroundStyle(ElsepageColor.textTertiary)
+                    .padding(.top, 3)
             }
-            .padding(ElsepageCJK.cardPadding)
+            .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .elsepageCardSurface(radius: 14)
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(ElsepageColor.border)
+                    .frame(height: ElsepageBorder.hairline)
+                    .padding(.leading, 16)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -784,39 +780,42 @@ private struct MindQuestionCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(question.question)
-                    .font(ElsepageFont.cjkCardLead)
-                    .lineSpacing(ElsepageCJK.leadLineSpacing)
-                    .foregroundStyle(ElsepageColor.textPrimary)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.leading)
-
-                HStack(alignment: .center, spacing: 6) {
-                    Text(brainStateLabel(question.state))
-                        .font(ElsepageFont.cjkMeta)
-                        .foregroundStyle(isOpenInquiry ? ElsepageColor.accent : ElsepageColor.textTertiary)
-                    Spacer(minLength: 8)
-                    Text(ElsepageDateFormat.compactMonthDay(question.updatedAt))
-                        .font(ElsepageFont.cjkMeta.monospacedDigit())
-                        .foregroundStyle(ElsepageColor.textTertiary)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(ElsepageColor.textTertiary.opacity(0.6))
-                        .accessibilityHidden(true)
-                }
-            }
-            .padding(.leading, 12)
-            .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(isOpenInquiry ? ElsepageColor.accent : ElsepageColor.border)
-                    .frame(width: 2.5)
+            HStack(alignment: .top, spacing: 12) {
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(isOpenInquiry ? ElsepageColor.facetQuestion : ElsepageColor.border)
+                    .frame(width: 2)
                     .padding(.vertical, 2)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(question.question)
+                        .font(ElsepageFont.studyAssistantBody)
+                        .lineSpacing(7)
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(brainStateLabel(question.state))
+                            .font(ElsepageFont.studyMeta)
+                            .foregroundStyle(isOpenInquiry ? ElsepageColor.facetQuestion : ElsepageColor.textTertiary)
+                        Spacer(minLength: 8)
+                        Text(ElsepageDateFormat.compactMonthDay(question.updatedAt))
+                            .font(ElsepageFont.studyMeta)
+                            .foregroundStyle(ElsepageColor.textTertiary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(ElsepageCJK.cardPadding)
+            .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .elsepageCardSurface(radius: 14)
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(ElsepageColor.border)
+                    .frame(height: ElsepageBorder.hairline)
+                    .padding(.leading, 14)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -855,45 +854,52 @@ private struct MemoryRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             Button(action: onToggleEvidence) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(memory.content)
-                        .font(ElsepageFont.cjkCardLead)
-                        .lineSpacing(ElsepageCJK.leadLineSpacing)
-                        .strikethrough(isRetired, color: ElsepageColor.textTertiary)
-                        .foregroundStyle(isRetired ? ElsepageColor.textSecondary : ElsepageColor.textPrimary)
-                        .lineLimit(isExpanded ? nil : 4)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .top, spacing: 10) {
+                    RoundedRectangle(cornerRadius: 0.8, style: .continuous)
+                        .fill(isRetired ? ElsepageColor.textTertiary.opacity(0.5) : ElsepageColor.facetMemory)
+                        .frame(width: 5, height: 5)
+                        .rotationEffect(.degrees(45))
+                        .padding(.top, 7)
+                        .accessibilityHidden(true)
 
-                    HStack(alignment: .center, spacing: 8) {
-                        if memory.state == .needsReview {
-                            Text("待确认")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(ElsepageColor.accent)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(ElsepageColor.accentSoft, in: Capsule())
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(memory.content)
+                            .font(ElsepageFont.cjkBody)
+                            .lineSpacing(6)
+                            .strikethrough(isRetired, color: ElsepageColor.textTertiary)
+                            .foregroundStyle(isRetired ? ElsepageColor.textSecondary : ElsepageColor.textPrimary)
+                            .lineLimit(isExpanded ? nil : 4)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        HStack(alignment: .center, spacing: 8) {
+                            if memory.state == .needsReview {
+                                Text("待确认")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(ElsepageColor.facetMemory)
+                            }
+                            Text(originShortLabel)
+                                .font(ElsepageFont.studyMeta)
+                                .foregroundStyle(ElsepageColor.textTertiary)
+
+                            confidenceDots
+
+                            Spacer(minLength: 6)
+
+                            Text(ElsepageDateFormat.compactMonthDay(memory.updatedAt))
+                                .font(ElsepageFont.studyMeta)
+                                .foregroundStyle(ElsepageColor.textTertiary)
+
+                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(ElsepageColor.textTertiary)
+                                .accessibilityHidden(true)
                         }
-                        Text(originShortLabel)
-                            .font(ElsepageFont.cjkMeta)
-                            .foregroundStyle(ElsepageColor.textTertiary)
-
-                        confidenceDots
-
-                        Spacer(minLength: 6)
-
-                        Text(ElsepageDateFormat.compactMonthDay(memory.updatedAt))
-                            .font(ElsepageFont.cjkMeta.monospacedDigit())
-                            .foregroundStyle(ElsepageColor.textTertiary)
-
-                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(ElsepageColor.textTertiary)
-                            .accessibilityHidden(true)
                     }
                 }
+                .padding(.vertical, 16)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -903,19 +909,28 @@ private struct MemoryRow: View {
             .accessibilityHint(isExpanded ? "轻点收起来源和操作" : "轻点查看来源和操作")
 
             if isExpanded {
-                Rectangle()
-                    .fill(ElsepageColor.border)
-                    .frame(height: ElsepageBorder.hairline)
+                VStack(alignment: .leading, spacing: 12) {
+                    actions
 
-                actions
-
-                evidenceBlock
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    evidenceBlock
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(ElsepageColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline)
+                }
+                .padding(.bottom, 16)
             }
         }
-        .padding(ElsepageCJK.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .elsepageCardSurface(radius: 14)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(ElsepageColor.border)
+                .frame(height: ElsepageBorder.hairline)
+        }
     }
 
     private var confidenceDots: some View {
@@ -923,7 +938,7 @@ private struct MemoryRow: View {
         return HStack(spacing: 3) {
             ForEach(0..<3, id: \.self) { index in
                 Circle()
-                    .fill(index < filled ? ElsepageColor.accent.opacity(0.85) : ElsepageColor.border)
+                    .fill(index < filled ? ElsepageColor.facetMemory.opacity(0.85) : ElsepageColor.border)
                     .frame(width: 4.5, height: 4.5)
             }
         }
@@ -999,8 +1014,8 @@ private struct MemoryRow: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(evidence.reflectionText)
-                        .font(ElsepageFont.cjkBody)
-                        .lineSpacing(ElsepageCJK.bodyLineSpacing)
+                        .font(ElsepageFont.studyQuote)
+                        .lineSpacing(7)
                         .foregroundStyle(ElsepageColor.textSecondary)
                         .lineLimit(4)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1078,6 +1093,77 @@ private func brainStateLabel(_ state: QuestionState) -> String {
     }
 }
 
+// MARK: - Ex Libris Plate
+
+/// One achievement as a 3:4 ivory stationery plate with a double classical
+/// frame. Locked plates stay a quiet dashed pencil outline.
+private struct ExLibrisPlate: View {
+    let definition: Achievement
+    let unlockedAt: Date?
+    let accent: Color
+
+    private var isUnlocked: Bool { unlockedAt != nil }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Spacer(minLength: 6)
+            Image(systemName: definition.systemImage)
+                .font(.system(size: 25, weight: .light))
+                .foregroundStyle(isUnlocked ? accent : ElsepageColor.textTertiary.opacity(0.55))
+                .accessibilityHidden(true)
+            Text(definition.title)
+                .font(ElsepageFont.studyExLibrisTitle)
+                .tracking(0.6)
+                .foregroundStyle(isUnlocked ? ElsepageColor.textPrimary : ElsepageColor.textTertiary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            if let unlockedAt {
+                Text(ElsepageDateFormat.compactFullDate(unlockedAt))
+                    .font(ElsepageFont.studyMeta)
+                    .foregroundStyle(ElsepageColor.textTertiary)
+                    .accessibilityLabel(ElsepageDateFormat.shortDate(unlockedAt))
+            } else {
+                Text(definition.blurb)
+                    .font(.caption2)
+                    .foregroundStyle(ElsepageColor.textTertiary.opacity(0.8))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 6)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .aspectRatio(3.0 / 4.0, contentMode: .fit)
+        .background {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(isUnlocked ? ElsepageColor.surface : Color.clear)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .stroke(
+                    ElsepageColor.border,
+                    style: StrokeStyle(lineWidth: ElsepageBorder.hairline, dash: isUnlocked ? [] : [4, 3])
+                )
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .stroke(
+                    isUnlocked ? accent.opacity(0.35) : ElsepageColor.border.opacity(0.55),
+                    style: StrokeStyle(lineWidth: ElsepageBorder.hairline, dash: isUnlocked ? [] : [4, 3])
+                )
+                .padding(4)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            isUnlocked
+                ? "\(definition.title)，\(unlockedAt.map { ElsepageDateFormat.shortDate($0) } ?? "") 已收藏"
+                : "\(definition.title)，尚未解锁"
+        )
+    }
+}
+
 // MARK: - Detail Views
 
 /// Thought detail (brain.md §15): current statement, stage, evidence section,
@@ -1118,9 +1204,16 @@ private struct BrainThoughtDetailView: View {
                             .accessibilityLabel(ElsepageDateFormat.yearMonthDay(thought.updatedAt))
                     }
 
+                    Text(thought.title)
+                        .font(ElsepageFont.studySectionTitle)
+                        .tracking(0.4)
+                        .lineSpacing(5)
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+
                     Text(thought.statement)
-                        .font(.body)
-                        .lineSpacing(ElsepageCJK.leadLineSpacing)
+                        .font(ElsepageFont.studyAssistantBody)
+                        .lineSpacing(7)
                         .foregroundStyle(ElsepageColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
@@ -1132,9 +1225,7 @@ private struct BrainThoughtDetailView: View {
                                 .padding(.vertical, 3)
                         }
                 }
-                .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .elsepageCardSurface(radius: 14)
 
                 BrainRevisionSection(revisions: revisions)
 
@@ -1150,8 +1241,8 @@ private struct BrainThoughtDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(ElsepageSpacing.page)
         }
-        .background(ElsepageColor.canvas.ignoresSafeArea())
-        .navigationTitle(thought.title)
+        .studyPaperCanvas()
+        .navigationTitle("看法")
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadEvidence() }
         .toolbar {
@@ -1232,8 +1323,8 @@ private struct BrainRevisionSection: View {
 
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(revision.content)
-                                    .font(ElsepageFont.cjkBody)
-                                    .lineSpacing(ElsepageCJK.bodyLineSpacing)
+                                    .font(ElsepageFont.studyAssistantBody)
+                                    .lineSpacing(7)
                                     .foregroundStyle(ElsepageColor.textSecondary)
                                     .lineLimit(3)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -1294,22 +1385,21 @@ private struct BrainQuestionDetailView: View {
                     }
 
                     Text(question.question)
-                        .font(.system(.title3, design: .default, weight: .regular))
-                        .lineSpacing(ElsepageCJK.leadLineSpacing)
+                        .font(ElsepageFont.studySectionTitle)
+                        .tracking(0.4)
+                        .lineSpacing(5)
                         .foregroundStyle(ElsepageColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                         .padding(.leading, 14)
                         .overlay(alignment: .leading) {
                             RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                                .fill(ElsepageColor.accent)
-                                .frame(width: 2.5)
+                                .fill(ElsepageColor.facetQuestion)
+                                .frame(width: 2)
                                 .padding(.vertical, 3)
                         }
                 }
-                .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .elsepageCardSurface(radius: 14)
 
                 BrainEvidenceSection(
                     heading: "它从哪里来",
@@ -1323,7 +1413,7 @@ private struct BrainQuestionDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(ElsepageSpacing.page)
         }
-        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .studyPaperCanvas()
         .navigationTitle("问题")
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadEvidence() }
@@ -1424,15 +1514,16 @@ private struct BrainEvidenceSection: View {
                 VStack(alignment: .leading, spacing: 6) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(context.reflectionText)
-                            .font(ElsepageFont.cjkBody)
-                            .lineSpacing(ElsepageCJK.bodyLineSpacing)
+                            .font(ElsepageFont.studyQuote)
+                            .lineSpacing(7)
                             .foregroundStyle(ElsepageColor.textPrimary)
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 8) {
                             if let book = context.book {
-                                Text("《\(book.title)》")
-                                    .font(.caption.weight(.medium))
+                                Text(book.title)
+                                    .font(ElsepageFont.studyBookTitle)
+                                    .tracking(0.2)
                                     .foregroundStyle(ElsepageColor.textSecondary)
                             }
                             Text(brainRelationLabel(row.relation))
@@ -1627,8 +1718,8 @@ private struct BrainDiscussionSheet: View {
                             .tracking(0.8)
                             .foregroundStyle(ElsepageColor.textTertiary)
                         Text(BrainContextProvider.titleText(of: item))
-                            .font(ElsepageFont.cjkCardLead)
-                            .lineSpacing(ElsepageCJK.leadLineSpacing)
+                            .font(ElsepageFont.studyQuote)
+                            .lineSpacing(7)
                             .foregroundStyle(ElsepageColor.textPrimary)
                             .padding(.leading, 12)
                             .overlay(alignment: .leading) {
@@ -1649,21 +1740,22 @@ private struct BrainDiscussionSheet: View {
                                 .tracking(0.6)
                                 .foregroundStyle(ElsepageColor.textSecondary)
                             Text(reply.isEmpty ? "…" : reply)
-                                .font(.body)
-                                .lineSpacing(5)
+                                .font(ElsepageFont.studyAssistantBody)
+                                .lineSpacing(7)
                                 .foregroundStyle(ElsepageColor.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                         }
                         .padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(ElsepageColor.surfaceSecondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(alignment: .top) {
+                        .background(ElsepageColor.surfaceSecondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(alignment: .leading) {
                             Rectangle()
                                 .fill(ElsepageColor.accent)
-                                .frame(height: 2.5)
+                                .frame(width: 2)
+                                .padding(.vertical, 10)
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
 
                     if finished {
@@ -1680,7 +1772,7 @@ private struct BrainDiscussionSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(ElsepageSpacing.page)
             }
-            .background(ElsepageColor.canvas.ignoresSafeArea())
+            .studyPaperCanvas()
             .navigationTitle("继续想想")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1699,7 +1791,7 @@ private struct BrainDiscussionSheet: View {
                             .font(.body)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
-                            .background(ElsepageColor.canvas, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .background(ElsepageColor.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline)
