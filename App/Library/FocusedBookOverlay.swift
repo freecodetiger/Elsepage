@@ -15,6 +15,7 @@ struct FocusedBookOverlay: View {
     let progress: Double
     let sourceFrame: CGRect
     let viewportSize: CGSize
+    let topSafeAreaInset: CGFloat
     let namespace: Namespace.ID
     let hasPendingReflection: Bool
     @Binding var focusProgress: CGFloat
@@ -22,6 +23,7 @@ struct FocusedBookOverlay: View {
     let onOpenReader: () -> Void
     let onDismissComplete: () -> Void
     let onPresentReflection: () -> Void
+    let onRequestCustomize: () -> Void
     let onRequestMoveSheet: () -> Void
     let onRequestDelete: () -> Void
 
@@ -114,6 +116,7 @@ struct FocusedBookOverlay: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction(named: "打开阅读") { onOpenReader() }
                     .accessibilityAction(named: "放回书架") { dismissAnimated() }
+                    .accessibilityAction(named: "自定义书脊外观") { onRequestCustomize() }
                     .accessibilityAction(named: "移至其他书架层") { onRequestMoveSheet() }
                     .accessibilityAction(named: "从书架移除") { onRequestDelete() }
 
@@ -127,6 +130,45 @@ struct FocusedBookOverlay: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .gesture(pullDownToReturnGesture)
+
+            // Quiet top-right floating circular glass menu for per-book spine customization & shelf placement
+            VStack {
+                HStack {
+                    Spacer(minLength: 0)
+                    Menu {
+                        Button {
+                            onRequestCustomize()
+                        } label: {
+                            Label("自定义书脊外观", systemImage: "paintbrush")
+                        }
+                        Button {
+                            onRequestMoveSheet()
+                        } label: {
+                            Label("移至其他书架层", systemImage: "books.vertical")
+                        }
+                        Divider()
+                        Button(role: .destructive) {
+                            onRequestDelete()
+                        } label: {
+                            Label("从书架移除", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(ElsepageColor.textPrimary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .elsepageFloatingGlass(Circle())
+                    .accessibilityLabel("更多书籍选项")
+                }
+                .padding(.horizontal, ElsepageSpacing.page)
+                .padding(.top, topSafeAreaInset + 6)
+                Spacer(minLength: 0)
+            }
+            .opacity(presented ? Double(max(0, 1 - dismissRatio * 1.4)) : 0)
+            .allowsHitTesting(presented && !isDismissing)
         }
         .onAppear {
             Haptics.bookPulled()
@@ -184,6 +226,11 @@ struct FocusedBookOverlay: View {
                         onOpenReader()
                     } label: {
                         Label(progress > 0 ? "继续阅读" : "开始阅读", systemImage: "book.pages")
+                    }
+                    Button {
+                        onRequestCustomize()
+                    } label: {
+                        Label("自定义书脊外观", systemImage: "paintbrush")
                     }
                     Button {
                         onRequestMoveSheet()

@@ -150,4 +150,22 @@ struct BookcaseLayoutTests {
         let decoded = try JSONDecoder().decode(BookcaseLayout.self, from: data)
         #expect(decoded == layout)
     }
+
+    @Test("Custom BookSpineAppearance shape overrides physical width/height and serializes cleanly")
+    func customSpineAppearanceOverridesAndRoundTrip() throws {
+        let book = makeBook(title: "定制藏书", fileSize: 1_500_000)
+        let pocket = BookSpineAppearance(shape: .pocket, binding: .slimObi, color: .mossSage, font: .wenkai)
+        let folio = BookSpineAppearance(shape: .folio, binding: .clothRaisedBands, color: .slateIndigo, font: .songti)
+
+        #expect(BookSpineMetrics.width(for: book, appearance: pocket) == 29.0)
+        #expect(BookSpineMetrics.height(for: book, appearance: pocket) == 168.0)
+        #expect(BookSpineMetrics.width(for: book, appearance: folio) == 40.5)
+        #expect(BookSpineMetrics.height(for: book, appearance: folio) == 196.0)
+        #expect(BookSpineAppearance.default.isDefault)
+        #expect(!pocket.isDefault)
+
+        let data = try JSONEncoder().encode(pocket)
+        let decoded = try JSONDecoder().decode(BookSpineAppearance.self, from: data)
+        #expect(decoded == pocket)
+    }
 }

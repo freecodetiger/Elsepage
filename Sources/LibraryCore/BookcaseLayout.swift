@@ -82,9 +82,12 @@ public enum BookSpineMetrics {
         return max(200, viewportWidth - chrome)
     }
 
-    /// Deterministic spine thickness in `[34, 48]` pt, rounded to `0.5pt`.
-    /// Larger EPUB files feel noticeably thicker while staying comfortably tappable.
-    public static func width(for book: Book) -> Double {
+    /// Deterministic spine thickness in `[29, 41]` pt, rounded to `0.5pt`,
+    /// honoring any user-customized shape preset.
+    public static func width(for book: Book, appearance: BookSpineAppearance? = nil) -> Double {
+        if let custom = appearance?.shape.fixedWidth {
+            return custom
+        }
         let clampedBytes = min(maxFileBytes, max(minFileBytes, Double(max(0, book.fileSize))))
         let normalized = (log(clampedBytes) - log(minFileBytes)) / (log(maxFileBytes) - log(minFileBytes))
         let base = minWidth + normalized * (maxWidth - minWidth)
@@ -95,8 +98,12 @@ public enum BookSpineMetrics {
         return (raw * 2.0).rounded() / 2.0
     }
 
-    /// Deterministic trim height from five realistic publication formats (`168...196` pt).
-    public static func height(for book: Book) -> Double {
+    /// Deterministic trim height from five realistic publication formats (`168...196` pt),
+    /// honoring any user-customized shape preset.
+    public static func height(for book: Book, appearance: BookSpineAppearance? = nil) -> Double {
+        if let custom = appearance?.shape.fixedHeight {
+            return custom
+        }
         let index = Int(book.id.rawValue.uuid.2) % heights.count
         return heights[index]
     }
@@ -143,37 +150,57 @@ public struct BookcaseLayout: Equatable, Codable, Sendable {
     }
 
     /// Total horizontal width currently occupied by books (and inter-book gaps) on `rowIndex`.
-    public func usedWidth(forRow rowIndex: Int, booksByID: [BookID: Book]) -> Double {
+    public func usedWidth(
+        forRow rowIndex: Int,
+        booksByID: [BookID: Book],
+        appearances: [BookID: BookSpineAppearance] = [:]
+    ) -> Double {
         guard rows.indices.contains(rowIndex) else { return 0 }
         let existing = rows[rowIndex].compactMap { booksByID[$0] }
         guard !existing.isEmpty else { return 0 }
-        let booksTotal = existing.reduce(0.0) { $0 + BookSpineMetrics.width(for: $1) }
+        let booksTotal = existing.reduce(0.0) { $0 + BookSpineMetrics.width(for: $1, appearance: appearances[$1.id]) }
         let gapsTotal = Double(max(0, existing.count - 1)) * BookSpineMetrics.bookGap
         return booksTotal + gapsTotal
     }
 
     /// Remaining horizontal room on `rowIndex` before touching the right stile.
-    public func remainingWidth(forRow rowIndex: Int, booksByID: [BookID: Book], usableRowWidth: Double) -> Double {
-        max(0, usableRowWidth - usedWidth(forRow: rowIndex, booksByID: booksByID))
+    public func remainingWidth(
+        forRow rowIndex: Int,
+        booksByID: [BookID: Book],
+        usableRowWidth: Double,
+        appearances: [BookID: BookSpineAppearance] = [:]
+    ) -> Double {
+        max(0, usableRowWidth - usedWidth(forRow: rowIndex, booksByID: booksByID, appearances: appearances))
     }
 
     /// Additional width needed to place `book` at the rightmost end of `rowIndex`.
-    public func requiredAdditionalWidth(for book: Book, inRow rowIndex: Int, booksByID: [BookID: Book]) -> Double {
-        let base = BookSpineMetrics.width(for: book)
+    public func requiredAdditionalWidth(
+        for book: Book,
+        inRow rowIndex: Int,
+        booksByID: [BookID: Book],
+        appearances: [BookID: BookSpineAppearance] = [:]
+    ) -> Double {
+        let base = BookSpineMetrics.width(for: book, appearance: appearances[book.id])
         guard rows.indices.contains(rowIndex) else { return base }
         let hasExisting = rows[rowIndex].contains { booksByID[$0] != nil }
         return hasExisting ? (base + BookSpineMetrics.bookGap) : base
     }
 
     /// Returns whether `book` physically fits onto the rightmost end of `rowIndex`.
-    public func canFit(_ book: Book, inRow rowIndex: Int, booksByID: [BookID: Book], usableRowWidth: Double) -> Bool {
+    public func canFit(
+        _ book: Book,
+        inRow rowIndex: Int,
+        booksByID: [BookID: Book],
+        usableRowWidth: Double,
+        appearances: [BookID: BookSpineAppearance] = [:]
+    ) -> Bool {
         guard rows.indices.contains(rowIndex) else { return true }
         if rows[rowIndex].contains(book.id) { return true }
         let existingCount = rows[rowIndex].reduce(0) { $0 + (booksByID[$1] != nil ? 1 : 0) }
         // Always allow at least one book on an empty tier even on narrow screens.
         if existingCount == 0 { return true }
-        let used = usedWidth(forRow: rowIndex, booksByID: booksByID)
-        let needed = requiredAdditionalWidth(for: book, inRow: rowIndex, booksByID: booksByID)
+        let used = usedWidth(forRow: rowIndex, booksByID: booksByID, appearances: appearances)
+        let needed = requiredAdditionalWidth(for: book, inRow: rowIndex, booksByID: booksByID, appearances: appearances)
         return used + needed <= usableRowWidth + 0.001
     }
 
@@ -183,7 +210,8 @@ public struct BookcaseLayout: Equatable, Codable, Sendable {
     public mutating func appendToBottomRow(
         _ book: Book,
         booksByID: [BookID: Book],
-        usableRowWidth: Double
+        usableRowWidth: Double,
+        appearances: [BookID: BookSpineAppearance] = [:]
     ) -> Int {
         if let existingRow = rowIndex(of: book.id) {
             return existingRow
@@ -192,7 +220,7 @@ public struct BookcaseLayout: Equatable, Codable, Sendable {
         lookup[book.id] = book
 
         if let lastIndex = rows.indices.last,
-           canFit(book, inRow: lastIndex, booksByID: lookup, usableRowWidth: usableRowWidth) {
+           canFit(book, inRow: lastIndex, booksByID: lookup, usableRowWidth: usableRowWidth, appearances: appearances) {
             rows[lastIndex].append(book.id)
             return lastIndex
         } else {
@@ -205,7 +233,11 @@ public struct BookcaseLayout: Equatable, Codable, Sendable {
     /// removes deleted or duplicate entries, prunes empty rows, and appends any
     /// unplaced books (in ascending `importedAt` order) onto the bottom-most row.
     @discardableResult
-    public mutating func reconcile(with books: [Book], usableRowWidth: Double) -> Bool {
+    public mutating func reconcile(
+        with books: [Book],
+        usableRowWidth: Double,
+        appearances: [BookID: BookSpineAppearance] = [:]
+    ) -> Bool {
         let before = rows
         let booksByID = Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
 
@@ -233,7 +265,7 @@ public struct BookcaseLayout: Equatable, Codable, Sendable {
             }
 
         for book in missing {
-            appendToBottomRow(book, booksByID: booksByID, usableRowWidth: usableRowWidth)
+            appendToBottomRow(book, booksByID: booksByID, usableRowWidth: usableRowWidth, appearances: appearances)
         }
 
         return rows != before
@@ -247,7 +279,8 @@ public struct BookcaseLayout: Equatable, Codable, Sendable {
         _ bookID: BookID,
         toRow targetRow: Int,
         booksByID: [BookID: Book],
-        usableRowWidth: Double
+        usableRowWidth: Double,
+        appearances: [BookID: BookSpineAppearance] = [:]
     ) -> BookcaseMoveResult {
         guard let book = booksByID[bookID],
               let sourceRow = rowIndex(of: bookID),
@@ -277,9 +310,9 @@ public struct BookcaseLayout: Equatable, Codable, Sendable {
         }
 
         // Dropping onto an existing tier's rightmost slot.
-        guard canFit(book, inRow: targetRow, booksByID: booksByID, usableRowWidth: usableRowWidth) else {
-            let required = requiredAdditionalWidth(for: book, inRow: targetRow, booksByID: booksByID)
-            let remaining = remainingWidth(forRow: targetRow, booksByID: booksByID, usableRowWidth: usableRowWidth)
+        guard canFit(book, inRow: targetRow, booksByID: booksByID, usableRowWidth: usableRowWidth, appearances: appearances) else {
+            let required = requiredAdditionalWidth(for: book, inRow: targetRow, booksByID: booksByID, appearances: appearances)
+            let remaining = remainingWidth(forRow: targetRow, booksByID: booksByID, usableRowWidth: usableRowWidth, appearances: appearances)
             return .insufficientSpace(targetRow: targetRow, requiredWidth: required, remainingWidth: remaining)
         }
 

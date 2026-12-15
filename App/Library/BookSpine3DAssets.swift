@@ -1,55 +1,54 @@
 import AppInfrastructure
 import CoreGraphics
+import CoreText
 import Foundation
 import LibraryCore
 import RealityKit
 import UIKit
 
-/// Authentic East-Asian publishing archetypes giving the bookcase natural editorial
-/// diversity (~50% airy cream/linen paper spines paired with matte cloth hardcovers,
-/// Japanese-style obi bands, raised spine bands, and two-tone art editions).
-enum BookBindingArchetype: Int, CaseIterable {
-    case ivoryArchival      // Warm ivory/cream archival paper + crisp sumi vertical title
-    case linenObi           // Airy stone/ivory/sage linen + contrasting lower paper Obi waistband
-    case clothRaisedBands   // Deep matte bookcloth + 4 subtle embossed raised spine bands
-    case twoToneEditorial   // Colored upper cap + warm archival paper lower body
-    case classicHardcover   // Deep matte hardcover + delicate publisher frame
-    case warmSandPaper      // Soft warm sand/oatmeal paper paperback
-
-    static func archetype(for book: Book) -> BookBindingArchetype {
-        // Weighted deterministic distribution (~68% luminous ivory/linen/sand/sage archival
-        // editions that pop vividly against deep mahogany + ~32% muted heritage cloth)
-        let bucket = Int(book.id.rawValue.uuid.3) % 10
-        switch bucket {
-        case 0, 1, 2, 3: return .ivoryArchival
-        case 4, 5:       return .linenObi
-        case 6:          return .warmSandPaper
-        case 7:          return .twoToneEditorial
-        case 8:          return .clothRaisedBands
-        default:         return .classicHardcover
-        }
-    }
-}
-
 /// Builds physically accurate 3D RealityKit meshes & cached PBR spine textures for
-/// hardcover/paperback books, draped silk ribbon bookmarks, and brushed brass bookends.
+/// hardcover/paperback books, draped silk ribbon bookmarks, and antique bronze bookends.
+/// Supports per-book customization (`BookSpineAppearance`) while providing a curated
+/// default literary palette (~30% airy paper + ~70% muted heritage tones) and multi-font
+/// editorial typography powered by bundled open-source LXGW WenKai Lite + system fonts.
 @MainActor
 enum BookSpine3DAssets {
     /// Physical scale: 1 UI point == 1 millimeter (`0.001 m`).
-    /// Keeps RealityKit shadow biases, camera clip planes, and light falloff in true SI meters.
     static let ptToMeters: Float = 0.001
     static let bookDepthMeters: Float = 0.142
 
     private static let spineTextureCache: NSCache<NSString, TextureResource> = {
         let c = NSCache<NSString, TextureResource>()
-        c.countLimit = 140
+        c.countLimit = 180
         return c
     }()
+
+    private static var didRequestSystemSongti = false
+
+    /// Silently requests iOS's built-in on-demand `STSongti-SC-Regular` font once in the
+    /// background so Songti spines upgrade seamlessly without bundling extra megabytes.
+    static func prefetchOptionalSystemFontsIfNeeded(onAvailable: (@MainActor () -> Void)? = nil) {
+        guard !didRequestSystemSongti else { return }
+        didRequestSystemSongti = true
+        if UIFont(name: "STSongti-SC-Regular", size: 12) != nil { return }
+
+        let desc = CTFontDescriptorCreateWithNameAndSize("STSongti-SC-Regular" as CFString, 0)
+        CTFontDescriptorMatchFontDescriptorsWithProgressHandler([desc] as CFArray, nil) { state, _ in
+            if state == .didFinish {
+                Task { @MainActor in
+                    spineTextureCache.removeAllObjects()
+                    onAvailable?()
+                }
+            }
+            return true
+        }
+    }
 
     // MARK: - 3D Hardcover Book Entity
 
     static func makeBookEntity(
         book: Book,
+        appearance: BookSpineAppearance,
         widthMeters w: Float,
         heightMeters h: Float,
         sampledCoverColor: UIColor?,
@@ -57,19 +56,26 @@ enum BookSpine3DAssets {
         dark: Bool
     ) -> Entity {
         let d = bookDepthMeters
-        let archetype = BookBindingArchetype.archetype(for: book)
-        let palette = resolvePalette(for: book, archetype: archetype, sampled: sampledCoverColor, dark: dark)
+        let resolvedBinding = resolveBinding(for: book, custom: appearance.binding)
+        let resolvedFont = resolveFontPreset(for: book, custom: appearance.font)
+        let palette = resolvePalette(
+            for: book,
+            binding: resolvedBinding,
+            colorPreset: appearance.color,
+            sampled: sampledCoverColor
+        )
 
         let root = Entity()
         root.name = "book:\(book.id.rawValue.uuidString)"
 
-        // 1. Curved cylindrical front spine face with baked @3x CJK typography + paper/cloth normal
-        let crownBulge = min(0.0042, w * 0.13)
+        // 1. Curved cylindrical front spine face with baked @5x editorial CJK typography + linen normal
+        let crownBulge = min(0.0040, w * 0.13)
         if let spineMesh = makeCurvedSpineMesh(width: w, height: h, depth: d, crownBulge: crownBulge) {
             var spineMat = PhysicallyBasedMaterial()
             if let tex = cachedSpineTexture(
                 for: book,
-                archetype: archetype,
+                binding: resolvedBinding,
+                fontPreset: resolvedFont,
                 palette: palette,
                 widthPt: CGFloat(w / ptToMeters),
                 heightPt: CGFloat(h / ptToMeters),
@@ -80,7 +86,7 @@ enum BookSpine3DAssets {
             } else {
                 spineMat.baseColor = .init(tint: palette.base)
             }
-            let isCloth = (archetype == .clothRaisedBands || archetype == .classicHardcover)
+            let isCloth = (resolvedBinding == .clothRaisedBands || resolvedBinding == .classicFrame)
             if let microNormal = isCloth ? BookcasePBRTextures.clothNormalTexture() : BookcasePBRTextures.paperNormalTexture() {
                 spineMat.normal = .init(texture: .init(microNormal))
             }
@@ -92,17 +98,18 @@ enum BookSpine3DAssets {
             root.addChild(spineEntity)
         }
 
-        // 2. Hardcover left & right board overhangs + back cover (gives real 3D board rims at top!)
+        // 2. Softly rounded hardcover left & right board overhangs
         let boardThickness: Float = 0.0022
         var boardMat = PhysicallyBasedMaterial()
         boardMat.baseColor = .init(tint: palette.board)
         if let microNormal = BookcasePBRTextures.clothNormalTexture() {
             boardMat.normal = .init(texture: .init(microNormal))
         }
-        boardMat.roughness = .init(floatLiteral: 0.86)
+        boardMat.roughness = .init(floatLiteral: 0.90)
+        boardMat.specular = .init(floatLiteral: 0.04)
         boardMat.metallic = .init(floatLiteral: 0.0)
 
-        let sideBoardMesh = MeshResource.generateBox(size: [boardThickness, h, d], cornerRadius: 0.0005)
+        let sideBoardMesh = MeshResource.generateBox(size: [boardThickness, h, d], cornerRadius: 0.0010)
         let leftBoard = ModelEntity(mesh: sideBoardMesh, materials: [boardMat])
         leftBoard.position = SIMD3(-w / 2 + boardThickness / 2, h / 2, 0)
         root.addChild(leftBoard)
@@ -111,7 +118,7 @@ enum BookSpine3DAssets {
         rightBoard.position = SIMD3(w / 2 - boardThickness / 2, h / 2, 0)
         root.addChild(rightBoard)
 
-        // 3. Recessed warm cream paper page-block (clearly visible when viewing lower shelves!)
+        // 3. Recessed warm cream paper page-block
         let pageW = max(0.004, w - boardThickness * 2.05)
         let pageH = max(0.02, h - 0.0044)
         let pageD = d - 0.0045
@@ -124,7 +131,7 @@ enum BookSpine3DAssets {
         let headbandMesh = MeshResource.generateBox(size: [pageW * 0.94, 0.0024, 0.0038], cornerRadius: 0.0008)
         var headMat = PhysicallyBasedMaterial()
         headMat.baseColor = .init(tint: palette.headband)
-        headMat.roughness = .init(floatLiteral: 0.88)
+        headMat.roughness = .init(floatLiteral: 0.90)
         let headband = ModelEntity(mesh: headbandMesh, materials: [headMat])
         headband.position = SIMD3(0, h - 0.0028, d / 2 - 0.0024)
         root.addChild(headband)
@@ -137,7 +144,80 @@ enum BookSpine3DAssets {
         return root
     }
 
-    // MARK: - 3D Draped Silk Ribbon Bookmark (100% Gravity-Obeying)
+    /// Renders a live 2D `UIImage` preview of a book's spine for the customization sheet.
+    static func previewSpineImage(
+        for book: Book,
+        appearance: BookSpineAppearance,
+        sampledCoverColor: UIColor?,
+        progress: Double
+    ) -> UIImage {
+        let resolvedBinding = resolveBinding(for: book, custom: appearance.binding)
+        let resolvedFont = resolveFontPreset(for: book, custom: appearance.font)
+        let palette = resolvePalette(
+            for: book,
+            binding: resolvedBinding,
+            colorPreset: appearance.color,
+            sampled: sampledCoverColor
+        )
+        let wPt = CGFloat(BookSpineMetrics.width(for: book, appearance: appearance))
+        let hPt = CGFloat(BookSpineMetrics.height(for: book, appearance: appearance))
+        return renderSpineUIImage(
+            title: book.title,
+            binding: resolvedBinding,
+            fontPreset: resolvedFont,
+            palette: palette,
+            widthPt: wPt,
+            heightPt: hPt,
+            progress: progress,
+            scale: 3
+        )
+    }
+
+    /// Swatch preview color for the customization sheet's color circles.
+    static func swatchColor(for preset: BookSpineColorPreset) -> UIColor {
+        switch preset {
+        case .automatic:    return UIColor(red: 0.72, green: 0.67, blue: 0.60, alpha: 1)
+        case .warmIvory:    return UIColor(red: 0.92, green: 0.89, blue: 0.83, alpha: 1)
+        case .rawLinen:     return UIColor(red: 0.84, green: 0.79, blue: 0.71, alpha: 1)
+        case .mossSage:     return UIColor(red: 0.42, green: 0.49, blue: 0.41, alpha: 1)
+        case .slateIndigo:  return UIColor(red: 0.21, green: 0.30, blue: 0.38, alpha: 1)
+        case .warmOchre:    return UIColor(red: 0.68, green: 0.50, blue: 0.30, alpha: 1)
+        case .terracotta:   return UIColor(red: 0.58, green: 0.31, blue: 0.24, alpha: 1)
+        case .dustyBurgundy:return UIColor(red: 0.44, green: 0.22, blue: 0.24, alpha: 1)
+        case .charcoalUmber:return UIColor(red: 0.27, green: 0.25, blue: 0.23, alpha: 1)
+        }
+    }
+
+    /// Resolves a `UIFont` for any `BookSpineFontPreset` (used for both spine rendering and UI previews).
+    static func resolvedUIFont(preset: BookSpineFontPreset, size: CGFloat, isCJK: Bool) -> UIFont {
+        if !isCJK {
+            switch preset {
+            case .wenkai, .songti, .automatic:
+                return UIFont(name: "Georgia", size: size) ?? UIFont.systemFont(ofSize: size, weight: .regular)
+            case .pingfang, .rounded:
+                return UIFont.systemFont(ofSize: size, weight: .regular)
+            }
+        }
+        switch preset {
+        case .wenkai, .automatic:
+            return UIFont(name: "LXGWWenKaiLite-Regular", size: size)
+                ?? UIFont.systemFont(ofSize: size, weight: .regular)
+        case .songti:
+            return UIFont(name: "STSongti-SC-Regular", size: size)
+                ?? UIFont(name: "HiraMinProN-W3", size: size)
+                ?? UIFont(name: "LXGWWenKaiLite-Regular", size: size)
+                ?? UIFont.systemFont(ofSize: size, weight: .regular)
+        case .pingfang:
+            return UIFont(name: "PingFangSC-Regular", size: size)
+                ?? UIFont.systemFont(ofSize: size, weight: .regular)
+        case .rounded:
+            return UIFont(name: "HiraMaruProN-W4", size: size)
+                ?? UIFont(name: "LXGWWenKaiLite-Regular", size: size)
+                ?? UIFont.systemFont(ofSize: size, weight: .light)
+        }
+    }
+
+    // MARK: - 3D Draped Silk Ribbon Bookmark (100% Gravity-Obeying, Right Margin)
 
     static func makeDrapedSilkRibbonEntity(
         bookWidth w: Float,
@@ -148,10 +228,8 @@ enum BookSpine3DAssets {
     ) -> ModelEntity? {
         let zFront = bookDepthMeters / 2 + 0.0044
         let zLip = plankFrontZ + 0.0030
-        let ribbonWidth: Float = 0.0031
-        // Route along the right edge margin (completely clear of the centered vertical title,
-        // matching 北极星图 1 《悉达多》 where the silk ribbon emerges from the right page seam).
-        let rightEdgeX = max(0.011, w * 0.40)
+        let ribbonWidth: Float = 0.0030
+        let rightEdgeX = max(0.010, w * 0.40)
 
         let controlPoints: [SIMD3<Float>] = [
             SIMD3(rightEdgeX - 0.0022, h - 0.0026, bookDepthMeters / 2 - 0.006),
@@ -165,7 +243,6 @@ enum BookSpine3DAssets {
             SIMD3(rightEdgeX + 0.0066, -plankThickness - 0.022, zLip - 0.0010),
         ]
 
-        // Subdivide with smooth Catmull-Rom / linear interpolation
         var path: [SIMD3<Float>] = []
         let subdivisions = 4
         for i in 0..<(controlPoints.count - 1) {
@@ -213,15 +290,14 @@ enum BookSpine3DAssets {
             }
         }
 
-        // Add subtle swallowtail notched tip at the bottom
         let tipBase = UInt32(positions.count - 2)
         let lastP = path.last!
-        let notchP = lastP + SIMD3<Float>(0, 0.0038, 0)
+        let notchP = lastP + SIMD3<Float>(0, 0.0034, 0)
         positions.append(notchP)
         normals.append(SIMD3(0, 0, 1))
         uvs.append(SIMD2(0.5, 1.0))
-        let tipLeft = lastP + SIMD3<Float>(-halfW, -0.0042, 0)
-        let tipRight = lastP + SIMD3<Float>(halfW, -0.0042, 0)
+        let tipLeft = lastP + SIMD3<Float>(-halfW, -0.0038, 0)
+        let tipRight = lastP + SIMD3<Float>(halfW, -0.0038, 0)
         positions.append(tipLeft)
         positions.append(tipRight)
         normals.append(SIMD3(0, 0, 1))
@@ -245,7 +321,7 @@ enum BookSpine3DAssets {
         return ModelEntity(mesh: mesh, materials: [mat])
     }
 
-    // MARK: - 3D Brushed Brass L-Shaped Bookend
+    // MARK: - 3D Antique Brushed Bronze L-Shaped Bookend & Contact Shadow
 
     static func makeBrassBookendEntity() -> Entity {
         let root = Entity()
@@ -256,17 +332,16 @@ enum BookSpine3DAssets {
         let uprightH: Float = 0.088
         let footW: Float = 0.030
 
-        let uprightMesh = MeshResource.generateBox(size: [plateThickness, uprightH, depth], cornerRadius: 0.0008)
+        let uprightMesh = MeshResource.generateBox(size: [plateThickness, uprightH, depth], cornerRadius: 0.0010)
         let upright = ModelEntity(mesh: uprightMesh, materials: [brass])
         upright.position = SIMD3(plateThickness / 2, uprightH / 2, 0)
         root.addChild(upright)
 
-        let footMesh = MeshResource.generateBox(size: [footW, plateThickness, depth], cornerRadius: 0.0008)
+        let footMesh = MeshResource.generateBox(size: [footW, plateThickness, depth], cornerRadius: 0.0010)
         let foot = ModelEntity(mesh: footMesh, materials: [brass])
         foot.position = SIMD3(footW / 2, plateThickness / 2, 0)
         root.addChild(foot)
 
-        // Grounding soft shadow right beneath the bronze bookend foot
         let shadow = makeFloorContactShadowEntity(width: footW + 0.012, depth: depth + 0.018)
         shadow.position = SIMD3(footW / 2, 0.0004, 0.004)
         root.addChild(shadow)
@@ -274,7 +349,6 @@ enum BookSpine3DAssets {
         return root
     }
 
-    /// Creates a velvety feathered floor contact shadow lying flat on the shelf floor (`+Y`).
     static func makeFloorContactShadowEntity(width: Float, depth: Float) -> ModelEntity {
         let mesh = MeshResource.generatePlane(width: width, depth: depth)
         return ModelEntity(mesh: mesh, materials: [BookcasePBRTextures.bookContactShadowMaterial()])
@@ -299,12 +373,10 @@ enum BookSpine3DAssets {
             let x = (u - 0.5) * w
             let z = d / 2 + sin(u * .pi) * crownBulge
 
-            // Analytical cylindrical derivative along U for buttery smooth light wrap
             let dzdu = cos(u * .pi) * .pi * crownBulge
             let tangent = simd_normalize(SIMD3<Float>(w, 0, dzdu))
             let normal = simd_normalize(simd_cross(tangent, SIMD3<Float>(0, 1, 0)))
 
-            // Bottom vertex (v = 0) & top vertex (v = 1)
             positions.append(SIMD3(x, 0, z))
             positions.append(SIMD3(x, h, z))
             normals.append(normal)
@@ -315,7 +387,6 @@ enum BookSpine3DAssets {
             if i > 0 {
                 let prev = UInt32((i - 1) * 2)
                 let curr = UInt32(i * 2)
-                // CCW viewed from +Z: (prevBot, currBot, currTop) and (prevBot, currTop, prevTop)
                 indices.append(contentsOf: [prev, curr, curr + 1, prev, curr + 1, prev + 1])
             }
         }
@@ -328,7 +399,31 @@ enum BookSpine3DAssets {
         return try? MeshResource.generate(from: [desc])
     }
 
-    // MARK: - Spine Palette & High-DPI CoreGraphics Texture Baking
+    // MARK: - Curated Default Configuration & Color Palette Resolution
+
+    private static func resolveBinding(for book: Book, custom: BookSpineBindingStyle) -> BookSpineBindingStyle {
+        if custom != .automatic { return custom }
+        let bucket = Int(book.id.rawValue.uuid.3) % 10
+        switch bucket {
+        case 0, 1:    return .linenPaper
+        case 2, 3:    return .slimObi
+        case 4, 5:    return .clothRaisedBands
+        case 6, 7:    return .topAccentBand
+        case 8:       return .classicFrame
+        default:      return .warmSand
+        }
+    }
+
+    private static func resolveFontPreset(for book: Book, custom: BookSpineFontPreset) -> BookSpineFontPreset {
+        if custom != .automatic { return custom }
+        // Curated literary mix: ~50% LXGW WenKai (warm handcrafted), ~30% Songti (classic editorial), ~20% PingFang
+        let bucket = Int(book.id.rawValue.uuid.5) % 10
+        switch bucket {
+        case 0, 1, 2, 3, 4: return .wenkai
+        case 5, 6, 7:       return .songti
+        default:            return .pingfang
+        }
+    }
 
     private struct SpinePalette {
         let base: UIColor
@@ -336,121 +431,86 @@ enum BookSpine3DAssets {
         let ink: UIColor
         let accent: UIColor
         let obiBackground: UIColor?
-        let obiInk: UIColor?
         let headband: UIColor
     }
 
+    /// Rich, harmonious heritage library palette (~30% airy light paper breathers +
+    /// ~70% muted sage, slate indigo, warm ochre, terracotta, burgundy, and charcoal umber),
+    /// honoring sampled EPUB cover hues and explicit user overrides.
     private static func resolvePalette(
         for book: Book,
-        archetype: BookBindingArchetype,
-        sampled: UIColor?,
-        dark: Bool
+        binding: BookSpineBindingStyle,
+        colorPreset: BookSpineColorPreset,
+        sampled: UIColor?
     ) -> SpinePalette {
-        let seedByte = Int(book.id.rawValue.uuid.0)
-        let clothSwatches: [UIColor] = [
-            UIColor(red: 0.17, green: 0.25, blue: 0.30, alpha: 1), // Deep indigo slate
-            UIColor(red: 0.56, green: 0.27, blue: 0.22, alpha: 1), // Warm terracotta brick
-            UIColor(red: 0.24, green: 0.32, blue: 0.27, alpha: 1), // Muted pine sage
-            UIColor(red: 0.42, green: 0.31, blue: 0.23, alpha: 1), // Warm walnut umber
-            UIColor(red: 0.26, green: 0.24, blue: 0.36, alpha: 1), // Muted plum navy
-            UIColor(red: 0.22, green: 0.23, blue: 0.25, alpha: 1), // Archival charcoal
-        ]
-        let ivorySwatches: [UIColor] = [
-            UIColor(red: 0.92, green: 0.90, blue: 0.85, alpha: 1), // Warm archival ivory
-            UIColor(red: 0.89, green: 0.86, blue: 0.80, alpha: 1), // Natural unbleached linen
-            UIColor(red: 0.94, green: 0.92, blue: 0.89, alpha: 1), // Soft Japanese washi paper
-            UIColor(red: 0.84, green: 0.81, blue: 0.75, alpha: 1), // Warm stone parchment
-        ]
-        let sageStoneSwatches: [UIColor] = [
-            UIColor(red: 0.52, green: 0.59, blue: 0.51, alpha: 1), // Muted celadon sage (matching reference)
-            UIColor(red: 0.78, green: 0.65, blue: 0.45, alpha: 1), // Warm ochre linen
-            UIColor(red: 0.83, green: 0.79, blue: 0.72, alpha: 1), // Warm oatmeal cloth
+        let seed0 = Int(book.id.rawValue.uuid.0)
+        let seed6 = Int(book.id.rawValue.uuid.6)
+
+        let sumiInk = UIColor(red: 0.14, green: 0.13, blue: 0.12, alpha: 0.93)
+        let creamInk = UIColor(red: 0.94, green: 0.91, blue: 0.85, alpha: 0.94)
+        let goldInk = UIColor(red: 0.89, green: 0.81, blue: 0.63, alpha: 0.94)
+
+        let heritageOrder: [BookSpineColorPreset] = [
+            .warmIvory,     // ~14%
+            .mossSage,      // ~14%
+            .slateIndigo,   // ~14%
+            .warmOchre,     // ~14%
+            .rawLinen,      // ~14%
+            .terracotta,    // ~14%
+            .charcoalUmber, // ~8%
+            .dustyBurgundy, // ~8%
         ]
 
-        let sumiInk = UIColor(red: 0.14, green: 0.135, blue: 0.125, alpha: 0.92)
-        let creamInk = UIColor(red: 0.93, green: 0.90, blue: 0.84, alpha: 0.92)
-        let goldInk = UIColor(red: 0.88, green: 0.80, blue: 0.63, alpha: 0.92)
-
-        let deepCloth = sampled.map { calmClothColor($0) } ?? clothSwatches[seedByte % clothSwatches.count]
-        let ivory = ivorySwatches[seedByte % ivorySwatches.count]
-        let obiColor = clothSwatches[(seedByte + 2) % clothSwatches.count]
-
-        switch archetype {
-        case .ivoryArchival:
-            return SpinePalette(
-                base: ivory,
-                board: darken(ivory, by: 0.08),
-                ink: sumiInk,
-                accent: deepCloth,
-                obiBackground: nil,
-                obiInk: nil,
-                headband: deepCloth
-            )
-        case .linenObi:
-            let base = (seedByte % 2 == 0) ? sageStoneSwatches[seedByte % sageStoneSwatches.count] : ivory
-            let isBaseDark = relativeLuminance(base) < 0.36
-            let obiBg = (seedByte % 2 == 0) ? ivory : obiColor
-            let obiInk = relativeLuminance(obiBg) < 0.36 ? creamInk : sumiInk
-            return SpinePalette(
-                base: base,
-                board: darken(base, by: 0.09),
-                ink: isBaseDark ? creamInk : sumiInk,
-                accent: obiColor,
-                obiBackground: obiBg,
-                obiInk: obiInk,
-                headband: obiColor
-            )
-        case .clothRaisedBands:
-            return SpinePalette(
-                base: deepCloth,
-                board: darken(deepCloth, by: 0.10),
-                ink: creamInk,
-                accent: goldInk,
-                obiBackground: nil,
-                obiInk: nil,
-                headband: ivory
-            )
-        case .twoToneEditorial:
-            return SpinePalette(
-                base: ivory,
-                board: darken(deepCloth, by: 0.06),
-                ink: sumiInk,
-                accent: deepCloth,
-                obiBackground: nil,
-                obiInk: nil,
-                headband: deepCloth
-            )
-        case .classicHardcover:
-            return SpinePalette(
-                base: deepCloth,
-                board: darken(deepCloth, by: 0.12),
-                ink: goldInk,
-                accent: goldInk,
-                obiBackground: nil,
-                obiInk: nil,
-                headband: goldInk
-            )
-        case .warmSandPaper:
-            let sand = sageStoneSwatches[(seedByte + 1) % sageStoneSwatches.count]
-            return SpinePalette(
-                base: sand,
-                board: darken(sand, by: 0.08),
-                ink: sumiInk,
-                accent: deepCloth,
-                obiBackground: nil,
-                obiInk: nil,
-                headband: deepCloth
-            )
+        let baseColor: UIColor
+        if colorPreset != .automatic {
+            baseColor = swatchColor(for: colorPreset)
+        } else {
+            // 30% chance to use calm sampled EPUB cover hue if available & vibrant enough,
+            // otherwise cycle cleanly across the curated 8-tone heritage library palette!
+            if let sampled, seed6 % 3 == 0, let harmonized = harmonizeCoverColor(sampled) {
+                baseColor = harmonized
+            } else {
+                let picked = heritageOrder[seed0 % heritageOrder.count]
+                baseColor = swatchColor(for: picked)
+            }
         }
+
+        let isDarkBase = relativeLuminance(baseColor) < 0.34
+        let accentPreset = heritageOrder[(seed0 + 3) % heritageOrder.count]
+        let accentColor = swatchColor(for: accentPreset)
+        let contrastBandColor: UIColor = {
+            if isDarkBase {
+                return swatchColor(for: .warmIvory)
+            } else {
+                let darkAccents: [BookSpineColorPreset] = [.terracotta, .slateIndigo, .mossSage, .dustyBurgundy, .charcoalUmber]
+                return swatchColor(for: darkAccents[(seed0 + seed6) % darkAccents.count])
+            }
+        }()
+
+        let ink: UIColor = {
+            if !isDarkBase { return sumiInk }
+            return (binding == .classicFrame || binding == .clothRaisedBands) ? goldInk : creamInk
+        }()
+
+        return SpinePalette(
+            base: baseColor,
+            board: darken(baseColor, by: 0.08),
+            ink: ink,
+            accent: isDarkBase ? goldInk : contrastBandColor,
+            obiBackground: binding == .slimObi ? contrastBandColor : nil,
+            headband: isDarkBase ? creamInk : accentColor
+        )
     }
 
-    private static func calmClothColor(_ color: UIColor) -> UIColor {
+    private static func harmonizeCoverColor(_ color: UIColor) -> UIColor? {
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
-        guard color.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else { return color }
+        guard color.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else { return nil }
+        // Skip near-white/washed covers so we don't duplicate ivory
+        guard s > 0.14 else { return nil }
         return UIColor(
             hue: h,
-            saturation: min(0.46, max(0.16, s * 0.85)),
-            brightness: min(0.42, max(0.20, b * 0.78)),
+            saturation: min(0.46, max(0.20, s * 0.78)),
+            brightness: min(0.56, max(0.24, b * 0.85)),
             alpha: 1
         )
     }
@@ -467,9 +527,12 @@ enum BookSpine3DAssets {
         return PaletteRGB(red: Double(r), green: Double(g), blue: Double(b)).relativeLuminance
     }
 
+    // MARK: - Spine Texture Baking & Adaptive Full-Title Typography
+
     private static func cachedSpineTexture(
         for book: Book,
-        archetype: BookBindingArchetype,
+        binding: BookSpineBindingStyle,
+        fontPreset: BookSpineFontPreset,
         palette: SpinePalette,
         widthPt: CGFloat,
         heightPt: CGFloat,
@@ -480,18 +543,44 @@ enum BookSpine3DAssets {
         palette.base.getRed(&r, green: &g, blue: &b, alpha: &a)
         let colorTag = "\(Int(r * 255))-\(Int(g * 255))-\(Int(b * 255))"
         let progTag = Int((progress * 20).rounded())
-        let key = "\(book.id.rawValue.uuidString)-\(archetype.rawValue)-\(Int(widthPt))x\(Int(heightPt))-\(colorTag)-\(progTag)-\(dark ? 1 : 0)-\(book.title.hashValue)" as NSString
+        let key = "\(book.id.rawValue.uuidString)-\(binding.rawValue)-\(fontPreset.rawValue)-\(Int(widthPt))x\(Int(heightPt))-\(colorTag)-\(progTag)-\(dark ? 1 : 0)-\(book.title.hashValue)" as NSString
         if let hit = spineTextureCache.object(forKey: key) {
             return hit
         }
 
-        let size = CGSize(width: max(28, widthPt), height: max(120, heightPt))
+        let image = renderSpineUIImage(
+            title: book.title,
+            binding: binding,
+            fontPreset: fontPreset,
+            palette: palette,
+            widthPt: widthPt,
+            heightPt: heightPt,
+            progress: progress,
+            scale: 5
+        )
+        guard let cgImage = image.cgImage,
+              let tex = try? TextureResource(image: cgImage, options: .init(semantic: .color))
+        else { return nil }
+        spineTextureCache.setObject(tex, forKey: key)
+        return tex
+    }
+
+    private static func renderSpineUIImage(
+        title: String,
+        binding: BookSpineBindingStyle,
+        fontPreset: BookSpineFontPreset,
+        palette: SpinePalette,
+        widthPt: CGFloat,
+        heightPt: CGFloat,
+        progress: Double,
+        scale: CGFloat
+    ) -> UIImage {
+        let size = CGSize(width: max(26, widthPt), height: max(120, heightPt))
         let format = UIGraphicsImageRendererFormat()
-        // Oversampled @5x baking keeps fine Chinese strokes razor-sharp on curved 3D meshes
-        format.scale = 5
+        format.scale = scale
         format.opaque = true
 
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+        return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
             let cg = renderer.cgContext
             let rect = CGRect(origin: .zero, size: size)
 
@@ -499,53 +588,52 @@ enum BookSpine3DAssets {
             palette.base.setFill()
             cg.fill(rect)
 
-            // 2. Archetype editorial structure
-            switch archetype {
-            case .twoToneEditorial:
+            // 2. Refined editorial binding decorations (all leave 74–84% full title room!)
+            switch binding {
+            case .topAccentBand:
                 palette.accent.setFill()
-                cg.fill(CGRect(x: 0, y: 0, width: size.width, height: size.height * 0.22))
-                cg.setFillColor(UIColor.black.withAlphaComponent(0.12).cgColor)
-                cg.fill(CGRect(x: 0, y: size.height * 0.22, width: size.width, height: 0.75))
+                cg.fill(CGRect(x: 0, y: 0, width: size.width, height: size.height * 0.11))
+                cg.setFillColor(UIColor.black.withAlphaComponent(0.14).cgColor)
+                cg.fill(CGRect(x: 0, y: size.height * 0.11, width: size.width, height: 0.75))
 
-            case .linenObi:
+            case .slimObi:
+                // Delicate lower Obi band (only 12% tall at 0.81..0.93 — NEVER chokes the book title!)
                 if let obiBg = palette.obiBackground {
-                    let obiY = size.height * 0.65
-                    let obiH = size.height * 0.25
+                    let obiY = size.height * 0.81
+                    let obiH = size.height * 0.12
                     obiBg.setFill()
                     cg.fill(CGRect(x: 0, y: obiY, width: size.width, height: obiH))
-                    // Subtle paper thickness catchlight & shadow on Obi band edges
-                    cg.setFillColor(UIColor.white.withAlphaComponent(0.28).cgColor)
+                    cg.setFillColor(UIColor.white.withAlphaComponent(0.24).cgColor)
                     cg.fill(CGRect(x: 0, y: obiY, width: size.width, height: 0.75))
                     cg.setFillColor(UIColor.black.withAlphaComponent(0.22).cgColor)
-                    cg.fill(CGRect(x: 0, y: obiY + obiH, width: size.width, height: 1.0))
+                    cg.fill(CGRect(x: 0, y: obiY + obiH, width: size.width, height: 0.9))
                 }
 
             case .clothRaisedBands:
-                for frac in [CGFloat(0.09), 0.15, 0.85, 0.91] {
+                for frac in [CGFloat(0.06), 0.10, 0.90, 0.94] {
                     let y = size.height * frac
                     cg.setFillColor(UIColor.white.withAlphaComponent(0.14).cgColor)
-                    cg.fill(CGRect(x: 0, y: y, width: size.width, height: 1.1))
+                    cg.fill(CGRect(x: 0, y: y, width: size.width, height: 1.0))
                     cg.setFillColor(UIColor.black.withAlphaComponent(0.28).cgColor)
-                    cg.fill(CGRect(x: 0, y: y + 1.1, width: size.width, height: 1.5))
+                    cg.fill(CGRect(x: 0, y: y + 1.0, width: size.width, height: 1.4))
                 }
 
-            case .classicHardcover:
-                cg.setStrokeColor(palette.accent.withAlphaComponent(0.45).cgColor)
+            case .classicFrame:
+                cg.setStrokeColor(palette.accent.withAlphaComponent(0.46).cgColor)
                 cg.setLineWidth(0.75)
-                cg.stroke(CGRect(x: 5, y: 12, width: size.width - 10, height: size.height - 26))
+                cg.stroke(CGRect(x: 4.5, y: 10, width: size.width - 9, height: size.height - 22))
 
-            case .ivoryArchival:
+            case .linenPaper, .automatic:
                 cg.setFillColor(palette.accent.withAlphaComponent(0.55).cgColor)
-                cg.fill(CGRect(x: size.width * 0.34, y: size.height - 16, width: size.width * 0.32, height: 1.5))
+                cg.fill(CGRect(x: size.width * 0.34, y: size.height - 13, width: size.width * 0.32, height: 1.4))
 
-            case .warmSandPaper:
-                cg.setFillColor(palette.ink.withAlphaComponent(0.18).cgColor)
-                cg.fill(CGRect(x: 5, y: 12, width: size.width - 10, height: 0.6))
-                cg.fill(CGRect(x: 5, y: size.height - 14, width: size.width - 10, height: 0.6))
+            case .warmSand:
+                cg.setFillColor(palette.ink.withAlphaComponent(0.20).cgColor)
+                cg.fill(CGRect(x: 4.5, y: 10, width: size.width - 9, height: 0.6))
+                cg.fill(CGRect(x: 4.5, y: size.height - 12, width: size.width - 9, height: 0.6))
             }
 
-            // 3. Real photographed woven linen bookcloth texture multiplied into the spine
-            //    (eliminates flat digital beige/color-block feel!)
+            // 3. Real photographed woven linen bookcloth texture multiplied into every spine
             if let linen = BookcasePBRTextures.linenGrainImage() {
                 cg.saveGState()
                 cg.setBlendMode(.multiply)
@@ -559,65 +647,70 @@ enum BookSpine3DAssets {
                 cg.restoreGState()
             }
 
-            // 4. Baked side crevice occlusion + subtle French hinge grooves (0pt tight contact realism!)
+            // 4. Baked soft side crevice occlusion + French hinge grooves
             let edgeColors: [CGColor] = [
+                UIColor.black.withAlphaComponent(0.30).cgColor,
+                UIColor.black.withAlphaComponent(0.06).cgColor,
+                UIColor.clear.cgColor,
+                UIColor.clear.cgColor,
+                UIColor.black.withAlphaComponent(0.06).cgColor,
                 UIColor.black.withAlphaComponent(0.32).cgColor,
-                UIColor.black.withAlphaComponent(0.06).cgColor,
-                UIColor.clear.cgColor,
-                UIColor.clear.cgColor,
-                UIColor.black.withAlphaComponent(0.06).cgColor,
-                UIColor.black.withAlphaComponent(0.34).cgColor,
             ]
             let edgeLocs: [CGFloat] = [0.0, 0.08, 0.16, 0.84, 0.92, 1.0]
             if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: edgeColors as CFArray, locations: edgeLocs) {
                 cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: size.width, y: 0), options: [])
             }
-            cg.setFillColor(UIColor.black.withAlphaComponent(0.12).cgColor)
-            cg.fill(CGRect(x: 2.5, y: 0, width: 0.65, height: size.height))
-            cg.fill(CGRect(x: size.width - 3.15, y: 0, width: 0.65, height: size.height))
+            cg.setFillColor(UIColor.black.withAlphaComponent(0.11).cgColor)
+            cg.fill(CGRect(x: 2.2, y: 0, width: 0.6, height: size.height))
+            cg.fill(CGRect(x: size.width - 2.8, y: 0, width: 0.6, height: size.height))
 
-            // 5. Crisp vertical CJK or clockwise Latin title
-            let textTop: CGFloat = switch archetype {
-            case .twoToneEditorial: size.height * 0.27
-            case .clothRaisedBands: size.height * 0.20
-            default: 17
+            // 5. Generous, uniform full-height title zone (preserves full title including parentheses!)
+            let textTop: CGFloat = switch binding {
+            case .topAccentBand: size.height * 0.14
+            case .clothRaisedBands: size.height * 0.13
+            default: 14
             }
-            let textBottom: CGFloat = switch archetype {
-            case .linenObi: size.height * 0.61
-            case .clothRaisedBands: size.height * 0.81
-            default: size.height - 22
+            let textBottom: CGFloat = switch binding {
+            case .slimObi: size.height * 0.78
+            case .clothRaisedBands: size.height * 0.87
+            default: size.height - 18
             }
             let textRect = CGRect(
-                x: 4,
+                x: 3.5,
                 y: textTop,
-                width: max(1, size.width - 8),
-                height: max(16, textBottom - textTop)
+                width: max(1, size.width - 7),
+                height: max(20, textBottom - textTop)
             )
-            drawSpineTitle(book.title, in: textRect, spineWidth: size.width, inkColor: palette.ink, cg: cg)
+            drawSpineTitle(
+                title,
+                in: textRect,
+                spineWidth: size.width,
+                fontPreset: fontPreset,
+                inkColor: palette.ink,
+                cg: cg
+            )
 
-            // 6. Quiet reading progress hairline near foot (only if started)
+            // 6. Quiet reading progress hairline near foot
             if progress > 0 {
-                let trackW = max(10, size.width - 12)
+                let trackW = max(10, size.width - 11)
                 let clamped = min(1, max(0.08, progress))
-                let trackY = size.height - 7
+                let trackY = size.height - 6.5
                 cg.setFillColor(palette.ink.withAlphaComponent(0.18).cgColor)
-                cg.fill(CGRect(x: (size.width - trackW) / 2, y: trackY, width: trackW, height: 1.8))
+                cg.fill(CGRect(x: (size.width - trackW) / 2, y: trackY, width: trackW, height: 1.6))
                 cg.setFillColor(palette.ink.withAlphaComponent(0.68).cgColor)
-                cg.fill(CGRect(x: (size.width - trackW) / 2, y: trackY, width: trackW * clamped, height: 1.8))
+                cg.fill(CGRect(x: (size.width - trackW) / 2, y: trackY, width: trackW * clamped, height: 1.6))
             }
         }
-
-        guard let cgImage = image.cgImage,
-              let tex = try? TextureResource(image: cgImage, options: .init(semantic: .color))
-        else { return nil }
-        spineTextureCache.setObject(tex, forKey: key)
-        return tex
     }
 
+    /// Adaptive vertical CJK typography: short titles breathe generously (~13.8pt),
+    /// longer titles gracefully step down to ~9.8pt so full titles (including parenthetical
+    /// edition names) remain completely legible instead of prematurely clipping at 5 chars.
     private static func drawSpineTitle(
         _ title: String,
         in rect: CGRect,
         spineWidth: CGFloat,
+        fontPreset: BookSpineFontPreset,
         inkColor: UIColor,
         cg: CGContext
     ) {
@@ -627,14 +720,28 @@ enum BookSpine3DAssets {
             let tokens = tokenizeVertical(display)
             guard !tokens.isEmpty else { return }
 
-            let fontSize: CGFloat = spineWidth >= 36 ? 13.6 : 12.4
-            let opticalWeight = UIFont.Weight(rawValue: 0.06)
-            let font = UIFont.systemFont(ofSize: fontSize, weight: opticalWeight)
-            let compactFont = UIFont.systemFont(ofSize: max(9.6, fontSize - 2.0), weight: opticalWeight)
+            let idealSize: CGFloat = spineWidth >= 35 ? 13.8 : 12.6
+            let minSize: CGFloat = 9.6
+            var chosenSize = idealSize
+            var chosenGap: CGFloat = 2.0
+
+            // Smoothly step down font size & spacing until the full title fits cleanly
+            while chosenSize > minSize {
+                let step = chosenSize + chosenGap
+                if CGFloat(tokens.count) * step <= rect.height {
+                    break
+                }
+                chosenSize -= 0.6
+                chosenGap = max(1.0, chosenGap - 0.15)
+            }
+            chosenSize = max(minSize, chosenSize)
+            let step = chosenSize + chosenGap
+
+            let font = resolvedUIFont(preset: fontPreset, size: chosenSize, isCJK: true)
+            let compactFont = resolvedUIFont(preset: fontPreset, size: max(8.5, chosenSize - 1.8), isCJK: true)
             let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: inkColor]
             let compactAttrs: [NSAttributedString.Key: Any] = [.font: compactFont, .foregroundColor: inkColor]
 
-            let step = fontSize + 2.0
             let maxSlots = max(1, Int(floor(rect.height / step)))
             let clipped = tokens.count > maxSlots
             let count = clipped ? max(1, maxSlots - 1) : tokens.count
@@ -655,10 +762,11 @@ enum BookSpine3DAssets {
             }
 
         case .rotatedClockwise:
+            let font = resolvedUIFont(preset: fontPreset, size: 11.8, isCJK: false)
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 12, weight: .regular),
+                .font: font,
                 .foregroundColor: inkColor,
                 .kern: 0.25,
                 .paragraphStyle: style,

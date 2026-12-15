@@ -59,6 +59,8 @@ targets:
         NSSpeechRecognitionUsageDescription: "用于把你的语音感想转成可编辑文字。"
         LSSupportsOpeningDocumentsInPlace: false
         UISupportsDocumentBrowser: false
+        UIAppFonts:
+          - LXGWWenKaiLite-Regular.ttf
         CFBundleDocumentTypes:
           - CFBundleTypeName: EPUB 电子书
             LSHandlerRank: Owner
@@ -70,6 +72,8 @@ targets:
       - path: Resources/DebugBooks
         buildPhase: resources
       - path: Resources/BookcaseTextures
+        buildPhase: resources
+      - path: Resources/Fonts
         buildPhase: resources
     dependencies:
       - package: ReadLoopCore

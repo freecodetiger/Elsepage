@@ -354,71 +354,72 @@ enum BookcasePBRTextures {
                 )
 
             case .innerSideWallLeft:
-                // Left inner wall (+90° Y): x=0 is FRONT edge (lighter), x=width is BACK corner (darker)
+                // Left inner wall (+90° Y): x=0 starts nearly seamless (0.04) with the front stile,
+                // smoothly deepening into the back mahogany corner (0.64) — zero harsh seam line!
                 drawGradient(
                     cg, rect: rect,
                     start: CGPoint(x: 0, y: 0), end: CGPoint(x: size.width, y: 0),
                     colors: [
-                        shadowBase.withAlphaComponent(0.18).cgColor,
-                        shadowBase.withAlphaComponent(0.46).cgColor,
-                        shadowBase.withAlphaComponent(0.68).cgColor,
+                        shadowBase.withAlphaComponent(0.04).cgColor,
+                        shadowBase.withAlphaComponent(0.32).cgColor,
+                        shadowBase.withAlphaComponent(0.64).cgColor,
                     ],
-                    locations: [0.0, 0.55, 1.0]
+                    locations: [0.0, 0.48, 1.0]
                 )
                 drawGradient(
                     cg, rect: rect,
                     start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: size.height),
                     colors: [
-                        shadowBase.withAlphaComponent(0.58).cgColor,
+                        shadowBase.withAlphaComponent(0.54).cgColor,
                         UIColor.clear.cgColor,
-                        shadowBase.withAlphaComponent(0.28).cgColor,
+                        shadowBase.withAlphaComponent(0.24).cgColor,
                     ],
-                    locations: [0.0, 0.32, 1.0]
+                    locations: [0.0, 0.34, 1.0]
                 )
 
             case .innerSideWallRight:
-                // Right inner wall (-90° Y): x=0 is BACK corner (darker), x=width is FRONT edge (lighter)
+                // Right inner wall (-90° Y): x=0 is back corner (0.64), x=width blends seamlessly (0.04) with front stile
                 drawGradient(
                     cg, rect: rect,
                     start: CGPoint(x: 0, y: 0), end: CGPoint(x: size.width, y: 0),
                     colors: [
-                        shadowBase.withAlphaComponent(0.68).cgColor,
-                        shadowBase.withAlphaComponent(0.46).cgColor,
-                        shadowBase.withAlphaComponent(0.18).cgColor,
+                        shadowBase.withAlphaComponent(0.64).cgColor,
+                        shadowBase.withAlphaComponent(0.32).cgColor,
+                        shadowBase.withAlphaComponent(0.04).cgColor,
                     ],
-                    locations: [0.0, 0.45, 1.0]
+                    locations: [0.0, 0.52, 1.0]
                 )
                 drawGradient(
                     cg, rect: rect,
                     start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: size.height),
                     colors: [
-                        shadowBase.withAlphaComponent(0.58).cgColor,
+                        shadowBase.withAlphaComponent(0.54).cgColor,
                         UIColor.clear.cgColor,
-                        shadowBase.withAlphaComponent(0.28).cgColor,
+                        shadowBase.withAlphaComponent(0.24).cgColor,
                     ],
-                    locations: [0.0, 0.32, 1.0]
+                    locations: [0.0, 0.34, 1.0]
                 )
 
             case .shelfFloor:
-                // Horizontal wooden shelf floor: darker toward back wall (y=0), warm at front lip (y=height)
+                // Horizontal wooden shelf floor: darker toward back wall (y=0), seamless warm lip (y=height)
                 drawGradient(
                     cg, rect: rect,
                     start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: size.height),
                     colors: [
-                        shadowBase.withAlphaComponent(0.62).cgColor,
-                        shadowBase.withAlphaComponent(0.32).cgColor,
-                        shadowBase.withAlphaComponent(0.10).cgColor,
+                        shadowBase.withAlphaComponent(0.60).cgColor,
+                        shadowBase.withAlphaComponent(0.28).cgColor,
+                        shadowBase.withAlphaComponent(0.03).cgColor,
                     ],
-                    locations: [0.0, 0.55, 1.0]
+                    locations: [0.0, 0.56, 1.0]
                 )
                 drawGradient(
                     cg, rect: rect,
                     start: CGPoint(x: 0, y: 0), end: CGPoint(x: size.width, y: 0),
                     colors: [
-                        shadowBase.withAlphaComponent(0.32).cgColor,
+                        shadowBase.withAlphaComponent(0.28).cgColor,
                         UIColor.clear.cgColor,
                         UIColor.clear.cgColor,
-                        shadowBase.withAlphaComponent(0.32).cgColor,
+                        shadowBase.withAlphaComponent(0.28).cgColor,
                     ],
                     locations: [0.0, 0.08, 0.92, 1.0]
                 )

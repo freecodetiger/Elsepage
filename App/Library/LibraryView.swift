@@ -19,6 +19,7 @@ struct LibraryView: View {
     @State private var showsSearch = false
     @State private var focusedSelection: FocusedBookSelection?
     @State private var readerSelection: Book?
+    @State private var bookToCustomize: Book?
     @State private var bookToMove: Book?
     @State private var reflection: SessionReflectionModel?
     @State private var presentedReflectionSessionID: ReadingSessionID?
@@ -88,6 +89,9 @@ struct LibraryView: View {
             }
             .sheet(isPresented: $showsSettings) {
                 SettingsView(model: settings)
+            }
+            .sheet(item: $bookToCustomize) { book in
+                BookSpineCustomizeSheet(book: book, model: model)
             }
             .sheet(item: $bookToMove) { book in
                 MoveBookTierSheet(
@@ -253,6 +257,7 @@ struct LibraryView: View {
                         progress: model.progress(for: latestBook) ?? 0,
                         sourceFrame: focused.sourceFrame,
                         viewportSize: proxy.size,
+                        topSafeAreaInset: proxy.safeAreaInsets.top,
                         namespace: shelfTransitionNamespace,
                         hasPendingReflection: nextActionModel.pendingReflection?.book.id == latestBook.id,
                         focusProgress: $focusProgress,
@@ -264,6 +269,9 @@ struct LibraryView: View {
                             focusProgress = 0
                         },
                         onPresentReflection: presentReflection,
+                        onRequestCustomize: {
+                            bookToCustomize = latestBook
+                        },
                         onRequestMoveSheet: {
                             bookToMove = latestBook
                         },
@@ -395,6 +403,11 @@ struct LibraryView: View {
                 readerSelection = book
             } label: {
                 Label(progress > 0 ? "继续阅读" : "开始阅读", systemImage: "book.pages")
+            }
+            Button {
+                bookToCustomize = book
+            } label: {
+                Label("自定义书脊外观", systemImage: "paintbrush")
             }
             Button {
                 bookToMove = book
@@ -557,7 +570,8 @@ private struct MoveBookTierSheet: View {
                             book,
                             inRow: rowIndex,
                             booksByID: lookup,
-                            usableRowWidth: usableRowWidth
+                            usableRowWidth: usableRowWidth,
+                            appearances: model.spineAppearances
                         )
                         Button {
                             if isCurrent {
@@ -634,6 +648,284 @@ private struct MoveBookTierSheet: View {
             }
         }
         .presentationDetents([.medium])
+    }
+}
+
+/// Interactive per-book spine appearance studio: lets the reader customize
+/// bundled LXGW WenKai / system typography, heritage spine colors, bookbinding
+/// dress, and physical proportions with live 2D + 3D bookcase preview and one-tap
+/// reset to the curated default configuration.
+private struct BookSpineCustomizeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let book: Book
+    @Bindable var model: LibraryModel
+
+    @State private var draft: BookSpineAppearance
+
+    init(book: Book, model: LibraryModel) {
+        self.book = book
+        self.model = model
+        _draft = State(initialValue: model.appearance(for: book.id))
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 22) {
+                    liveSpineStage
+                    fontSelector
+                    colorSelector
+                    bindingSelector
+                    shapeSelector
+                }
+                .padding(.horizontal, ElsepageSpacing.page)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
+            }
+            .background(ElsepageColor.canvas.ignoresSafeArea())
+            .navigationTitle("书脊外观")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("恢复默认") {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        apply(.default)
+                    }
+                    .disabled(draft.isDefault)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var liveSpineStage: some View {
+        let preview = BookSpine3DAssets.previewSpineImage(
+            for: book,
+            appearance: draft,
+            sampledCoverColor: model.spineColor(for: book),
+            progress: model.progress(for: book) ?? 0
+        )
+        let widthPt = CGFloat(BookSpineMetrics.width(for: book, appearance: draft))
+        let heightPt = CGFloat(BookSpineMetrics.height(for: book, appearance: draft))
+        let previewScale: CGFloat = 1.06
+
+        return VStack(spacing: 10) {
+            ZStack(alignment: .bottom) {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.14, green: 0.08, blue: 0.06),
+                                Color(red: 0.21, green: 0.12, blue: 0.09),
+                                Color(red: 0.16, green: 0.09, blue: 0.06)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Color.white.opacity(0.08), lineWidth: ElsepageBorder.hairline)
+                    }
+
+                // Subtle mahogany shelf plank lip at the bottom of the preview alcove
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.29, green: 0.16, blue: 0.11),
+                                Color(red: 0.19, green: 0.10, blue: 0.07)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(height: 14)
+                    .clipShape(
+                        UnevenRoundedRectangle(
+                            bottomLeadingRadius: 16,
+                            bottomTrailingRadius: 16
+                        )
+                    )
+
+                // Soft floor contact shadow directly beneath the book spine
+                Ellipse()
+                    .fill(Color.black.opacity(0.55))
+                    .frame(width: widthPt * previewScale * 1.45, height: 10)
+                    .blur(radius: 4)
+                    .offset(y: -10)
+
+                Image(uiImage: preview)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: widthPt * previewScale, height: heightPt * previewScale)
+                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    .shadow(color: Color.black.opacity(0.42), radius: 10, x: 4, y: 4)
+                    .padding(.bottom, 14)
+                    .animation(.spring(response: 0.30, dampingFraction: 0.85), value: draft)
+            }
+            .frame(height: 242)
+
+            Text(book.title)
+                .font(.footnote)
+                .foregroundStyle(ElsepageColor.textSecondary)
+                .lineLimit(1)
+        }
+    }
+
+    private var fontSelector: some View {
+        selectorSection(title: "书脊字体") {
+            ForEach(BookSpineFontPreset.allCases) { preset in
+                let isSelected = draft.font == preset
+                let sampleFont = Font(BookSpine3DAssets.resolvedUIFont(preset: preset, size: 15, isCJK: true))
+                Button {
+                    var next = draft
+                    next.font = preset
+                    apply(next)
+                } label: {
+                    Text(preset.displayName)
+                        .font(preset == .automatic ? .subheadline : sampleFont)
+                        .foregroundStyle(isSelected ? ElsepageColor.onAccent : ElsepageColor.textPrimary)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 38)
+                        .background(
+                            isSelected ? ElsepageColor.accent : ElsepageColor.surface,
+                            in: Capsule()
+                        )
+                        .overlay {
+                            Capsule()
+                                .stroke(
+                                    isSelected ? Color.clear : ElsepageColor.border.opacity(0.8),
+                                    lineWidth: ElsepageBorder.hairline
+                                )
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+    }
+
+    private var colorSelector: some View {
+        selectorSection(title: "书脊色调") {
+            ForEach(BookSpineColorPreset.allCases) { preset in
+                let isSelected = draft.color == preset
+                Button {
+                    var next = draft
+                    next.color = preset
+                    apply(next)
+                } label: {
+                    HStack(spacing: 7) {
+                        if preset == .automatic {
+                            Image(systemName: "sparkles")
+                                .font(.caption2)
+                                .foregroundStyle(isSelected ? ElsepageColor.onAccent : ElsepageColor.textSecondary)
+                        } else {
+                            Circle()
+                                .fill(Color(uiColor: BookSpine3DAssets.swatchColor(for: preset)))
+                                .frame(width: 14, height: 14)
+                                .overlay {
+                                    Circle()
+                                        .stroke(Color.black.opacity(0.18), lineWidth: 0.5)
+                                }
+                        }
+                        Text(preset.displayName)
+                            .font(.subheadline)
+                            .foregroundStyle(isSelected ? ElsepageColor.onAccent : ElsepageColor.textPrimary)
+                    }
+                    .padding(.horizontal, 13)
+                    .frame(minHeight: 38)
+                    .background(
+                        isSelected ? ElsepageColor.accent : ElsepageColor.surface,
+                        in: Capsule()
+                    )
+                    .overlay {
+                        Capsule()
+                            .stroke(
+                                isSelected ? Color.clear : ElsepageColor.border.opacity(0.8),
+                                lineWidth: ElsepageBorder.hairline
+                            )
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+    }
+
+    private var bindingSelector: some View {
+        selectorSection(title: "装帧样貌") {
+            ForEach(BookSpineBindingStyle.allCases) { preset in
+                pillChip(title: preset.displayName, isSelected: draft.binding == preset) {
+                    var next = draft
+                    next.binding = preset
+                    apply(next)
+                }
+            }
+        }
+    }
+
+    private var shapeSelector: some View {
+        selectorSection(title: "书本形态") {
+            ForEach(BookSpineShapePreset.allCases) { preset in
+                pillChip(title: preset.displayName, isSelected: draft.shape == preset) {
+                    var next = draft
+                    next.shape = preset
+                    apply(next)
+                }
+            }
+        }
+    }
+
+    private func selectorSection<Content: View>(
+        title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(ElsepageColor.textSecondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 9) {
+                    content()
+                }
+                .padding(.vertical, 1)
+            }
+        }
+    }
+
+    private func pillChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(isSelected ? ElsepageColor.onAccent : ElsepageColor.textPrimary)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 38)
+                .background(
+                    isSelected ? ElsepageColor.accent : ElsepageColor.surface,
+                    in: Capsule()
+                )
+                .overlay {
+                    Capsule()
+                        .stroke(
+                            isSelected ? Color.clear : ElsepageColor.border.opacity(0.8),
+                            lineWidth: ElsepageBorder.hairline
+                        )
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func apply(_ next: BookSpineAppearance) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        draft = next
+        model.setAppearance(next, for: book.id)
     }
 }
 

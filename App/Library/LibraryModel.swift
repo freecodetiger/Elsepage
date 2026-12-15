@@ -31,6 +31,7 @@ final class LibraryModel {
 
     private(set) var books: [Book] = []
     private(set) var bookcaseLayout: BookcaseLayout = BookcaseLayout()
+    private(set) var spineAppearances: [BookID: BookSpineAppearance] = [:]
     private(set) var readingProgress: [BookID: Double] = [:]
     /// Card statistics (阅读时长 / 划线 / 想法), loaded once per reload in a
     /// single grouped query — never re-queried while search filters the library.
@@ -38,6 +39,7 @@ final class LibraryModel {
     private(set) var covers: [BookID: UIImage] = [:]
     @ObservationIgnored private var spineColors: [BookID: UIColor] = [:]
     @ObservationIgnored private let layoutStore = BookcaseLayoutStore()
+    @ObservationIgnored private let appearanceStore = BookSpineAppearanceStore()
     @ObservationIgnored private var lastKnownUsableRowWidth: Double = 342
     /// Current chapter title per book, resolved lazily from the persisted
     /// index. Presentation data like covers: absent until asked for.
@@ -88,6 +90,7 @@ final class LibraryModel {
         if let saved = layoutStore.load() {
             bookcaseLayout = saved
         }
+        spineAppearances = appearanceStore.load()
     }
 
     func reload() async {
@@ -213,7 +216,11 @@ final class LibraryModel {
         let sanitized = max(200, usableWidth)
         lastKnownUsableRowWidth = sanitized
         var updated = bookcaseLayout
-        let changed = updated.reconcile(with: books, usableRowWidth: sanitized)
+        let changed = updated.reconcile(
+            with: books,
+            usableRowWidth: sanitized,
+            appearances: spineAppearances
+        )
         if changed || updated != bookcaseLayout {
             bookcaseLayout = updated
             layoutStore.save(updated)
@@ -225,7 +232,13 @@ final class LibraryModel {
         let sanitized = max(200, usableWidth)
         lastKnownUsableRowWidth = sanitized
         var updated = bookcaseLayout
-        let result = updated.move(bookID, toRow: targetRow, booksByID: booksByID, usableRowWidth: sanitized)
+        let result = updated.move(
+            bookID,
+            toRow: targetRow,
+            booksByID: booksByID,
+            usableRowWidth: sanitized,
+            appearances: spineAppearances
+        )
         if case .moved = result {
             bookcaseLayout = updated
             layoutStore.save(updated)
@@ -243,6 +256,19 @@ final class LibraryModel {
 
     func clearHighlight() {
         highlightedBook = nil
+    }
+
+    func appearance(for bookID: BookID) -> BookSpineAppearance {
+        spineAppearances[bookID] ?? .default
+    }
+
+    func setAppearance(_ appearance: BookSpineAppearance, for bookID: BookID) {
+        if appearance.isDefault {
+            spineAppearances.removeValue(forKey: bookID)
+        } else {
+            spineAppearances[bookID] = appearance
+        }
+        appearanceStore.save(spineAppearances)
     }
 
     func progress(for book: Book) -> Double? {
@@ -399,6 +425,9 @@ final class LibraryModel {
             }
             if highlightedBook?.bookID == book.id {
                 highlightedBook = nil
+            }
+            if spineAppearances.removeValue(forKey: book.id) != nil {
+                appearanceStore.save(spineAppearances)
             }
             readingProgress[book.id] = nil
             bookStats[book.id] = nil

@@ -68,6 +68,10 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         private var hasPerformedInitialScroll = false
         private var highlightClearTask: Task<Void, Never>?
         private var iblLoadTask: Task<Void, Never>?
+        private var systemFontVersion: Int = 0
+        private var lastSyncedModel: LibraryModel?
+        private var lastSyncedViewport: CGSize = .zero
+        private var lastSyncedFocusedID: BookID?
 
         // Physical bookcase dimensions in SI meters (1 pt == 1 mm)
         private let compartmentHeight: Float = 0.212
@@ -94,6 +98,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             let highlightedID: BookID?
             let dark: Bool
             let usableWidthBucket: Int
+            let fontVersion: Int
         }
 
         init(onSelectBook: @escaping (Book, CGRect) -> Void) {
@@ -109,6 +114,16 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             host.scrollView.addGestureRecognizer(tap)
 
             setupScene(in: host.arView)
+            BookSpine3DAssets.prefetchOptionalSystemFontsIfNeeded { [weak self] in
+                guard let self, let model = self.lastSyncedModel else { return }
+                self.systemFontVersion += 1
+                self.sync(
+                    model: model,
+                    focusedBookID: self.lastSyncedFocusedID,
+                    viewportSize: self.lastSyncedViewport,
+                    dark: self.lastAppliedDark ?? false
+                )
+            }
         }
 
         private func setupScene(in arView: ARView) {
@@ -159,6 +174,9 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             let lookup = model.booksByID
             currentBooksByID = lookup
             currentLayout = model.bookcaseLayout
+            lastSyncedModel = model
+            lastSyncedViewport = viewportSize
+            lastSyncedFocusedID = focusedBookID
 
             // 1. Update lighting & backdrop if color scheme changed
             if lastAppliedDark != dark {
@@ -177,7 +195,9 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                     guard let b = lookup[id] else { return nil }
                     let prog = Int(((model.progress(for: b) ?? 0) * 20).rounded())
                     let hasCover = model.spineColor(for: b) != nil ? 1 : 0
-                    return "\(id.description)-\(b.title.hashValue)-\(prog)-\(hasCover)"
+                    let app = model.appearance(for: id)
+                    let appTag = "\(app.shape.rawValue)-\(app.binding.rawValue)-\(app.color.rawValue)-\(app.font.rawValue)"
+                    return "\(id.description)-\(b.title.hashValue)-\(prog)-\(hasCover)-\(appTag)"
                 }
             }
             let signature = BuildSignature(
@@ -186,7 +206,8 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 lastReadID: model.lastReadBook?.id,
                 highlightedID: model.highlightedBook?.bookID,
                 dark: dark,
-                usableWidthBucket: Int(usablePt.rounded())
+                usableWidthBucket: Int(usablePt.rounded()),
+                fontVersion: systemFontVersion
             )
 
             if signature != lastBuiltSignature {
@@ -390,25 +411,38 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             bookcaseEntity.addChild(crownUnderside)
 
             // 2. Left & Right Single Continuous Seamless Vertical-Grain Mahogany Side Stiles
+            //    Built with soft chamfered inner-front edges (`2mm` bevel) so cabinet edges feel hand-rubbed, never razor-sharp.
             let stileSize = SIMD3<Float>(sideStileWidth, totalStileHeight, cabinetDepth + 0.004)
-            let stileMesh = makeMetricUVBoxMesh(size: stileSize, tileMeters: tileM)
+            let leftStileMesh = makeBeveledStileMesh(size: stileSize, tileMeters: tileM, bevelInnerRight: true)
+                ?? makeMetricUVBoxMesh(size: stileSize, tileMeters: tileM)
                 ?? MeshResource.generateBox(size: stileSize)
-            for sideSign: Float in [-1, 1] {
-                let stile = ModelEntity(mesh: stileMesh, materials: [wood.sideStileFront])
-                stile.position = SIMD3(
-                    sideSign * (innerWidthMeters / 2 + sideStileWidth / 2),
-                    -totalStileHeight / 2,
-                    plankFrontZ - cabinetDepth / 2 + 0.002
-                )
-                bookcaseEntity.addChild(stile)
-            }
+            let rightStileMesh = makeBeveledStileMesh(size: stileSize, tileMeters: tileM, bevelInnerRight: false)
+                ?? makeMetricUVBoxMesh(size: stileSize, tileMeters: tileM)
+                ?? MeshResource.generateBox(size: stileSize)
 
-            // 3. Per-tier Recessed Wood Cavity + Multi-Surface Plank + 0pt Tightly Packed 3D Books
+            let leftStile = ModelEntity(mesh: leftStileMesh, materials: [wood.sideStileFront])
+            leftStile.position = SIMD3(
+                -(innerWidthMeters / 2 + sideStileWidth / 2),
+                -totalStileHeight / 2,
+                plankFrontZ - cabinetDepth / 2 + 0.002
+            )
+            bookcaseEntity.addChild(leftStile)
+
+            let rightStile = ModelEntity(mesh: rightStileMesh, materials: [wood.sideStileFront])
+            rightStile.position = SIMD3(
+                innerWidthMeters / 2 + sideStileWidth / 2,
+                -totalStileHeight / 2,
+                plankFrontZ - cabinetDepth / 2 + 0.002
+            )
+            bookcaseEntity.addChild(rightStile)
+
+            // 3. Per-tier Recessed Wood Cavity + Soft-Beveled Plank + 0pt Tightly Packed 3D Books
             let backboardMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, height: compartmentHeight + 0.004)
             let innerSideWallMesh = MeshResource.generatePlane(width: cabinetDepth, height: compartmentHeight + 0.004)
-            let shelfFloorMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, depth: cabinetDepth)
+            let shelfFloorMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, depth: cabinetDepth - 0.0025)
             let plankSize = SIMD3<Float>(innerWidthMeters + 0.004, plankThickness, cabinetDepth)
-            let plankMesh = makeMetricUVBoxMesh(size: plankSize, tileMeters: tileM)
+            let plankMesh = makeBeveledFrontPlankMesh(size: plankSize, tileMeters: tileM, bevel: 0.0020)
+                ?? makeMetricUVBoxMesh(size: plankSize, tileMeters: tileM)
                 ?? MeshResource.generateBox(size: plankSize)
             let bookCenterZ = plankFrontZ - bookInsetFromFrontLip - BookSpine3DAssets.bookDepthMeters / 2
 
@@ -441,20 +475,20 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 bookcaseEntity.addChild(plank)
 
                 let floorTop = ModelEntity(mesh: shelfFloorMesh, materials: [wood.shelfFloor])
-                floorTop.position = SIMD3(0, floorTopY + 0.0002, plankFrontZ - cabinetDepth / 2)
+                floorTop.position = SIMD3(0, floorTopY + 0.0002, plankFrontZ - cabinetDepth / 2 - 0.0012)
                 bookcaseEntity.addChild(floorTop)
 
                 let plankBottom = ModelEntity(mesh: undersidePlaneMesh, materials: [wood.plankUnderside])
                 plankBottom.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])
-                plankBottom.position = SIMD3(0, floorTopY - plankThickness - 0.0003, plankFrontZ - cabinetDepth / 2)
+                plankBottom.position = SIMD3(0, floorTopY - plankThickness - 0.0003, plankFrontZ - cabinetDepth / 2 - 0.0012)
                 bookcaseEntity.addChild(plankBottom)
 
                 guard rows.indices.contains(rowIdx) else { continue }
                 let rowBooks = rows[rowIdx].compactMap { lookup[$0] }
                 guard !rowBooks.isEmpty else { continue }
 
-                // Narrow-screen safety scale clamp if persisted row slightly exceeds inner width
-                let rawWidthPt = rowBooks.reduce(0.0) { $0 + BookSpineMetrics.width(for: $1) }
+                // Narrow-screen safety scale clamp honoring each book's custom shape width
+                let rawWidthPt = rowBooks.reduce(0.0) { $0 + BookSpineMetrics.width(for: $1, appearance: model.appearance(for: $1.id)) }
                 let maxBookSpanMeters = innerWidthMeters - 0.008
                 let rawSpanMeters = Float(rawWidthPt) * BookSpine3DAssets.ptToMeters
                 let fitScale: Float = rawSpanMeters > maxBookSpanMeters && rawSpanMeters > 0
@@ -465,14 +499,16 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 // with authentic ±2.8mm micro Z-axis depth stagger (zero laser-flat CG alignment!)
                 var cursorX = -innerWidthMeters / 2 + 0.004
                 for book in rowBooks {
-                    let w = Float(BookSpineMetrics.width(for: book)) * BookSpine3DAssets.ptToMeters * fitScale
-                    let h = Float(BookSpineMetrics.height(for: book)) * BookSpine3DAssets.ptToMeters
+                    let appearance = model.appearance(for: book.id)
+                    let w = Float(BookSpineMetrics.width(for: book, appearance: appearance)) * BookSpine3DAssets.ptToMeters * fitScale
+                    let h = Float(BookSpineMetrics.height(for: book, appearance: appearance)) * BookSpine3DAssets.ptToMeters
                     let zUnit = Float(book.id.rawValue.uuid.4) / 255.0 - 0.5
                     let zStagger = zUnit * 0.0056 // ±2.8 mm natural organic depth stagger
                     let thisBookZ = bookCenterZ + zStagger
 
                     let entity = BookSpine3DAssets.makeBookEntity(
                         book: book,
+                        appearance: appearance,
                         widthMeters: w,
                         heightMeters: h,
                         sampledCoverColor: model.spineColor(for: book),
@@ -603,6 +639,129 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             )
 
             var desc = MeshDescriptor(name: "metric-uv-box")
+            desc.positions = MeshBuffer(positions)
+            desc.normals = MeshBuffer(normals)
+            desc.textureCoordinates = MeshBuffer(uvs)
+            desc.primitives = .triangles(indices)
+            return try? MeshResource.generate(from: [desc])
+        }
+
+        /// Horizontal shelf plank with softly chamfered top-front & bottom-front wood bevels
+        /// (`~2mm`) so light rolls gently across the front plank lip instead of hard 90° CG edges.
+        private func makeBeveledFrontPlankMesh(size: SIMD3<Float>, tileMeters: Float, bevel: Float) -> MeshResource? {
+            let hx = size.x * 0.5
+            let hy = size.y * 0.5
+            let hz = size.z * 0.5
+            let b = min(bevel, hy * 0.38)
+            let invTile = 1.0 / max(0.01, tileMeters)
+            let uX = size.x * invTile
+
+            // Cross-section in YZ plane (clockwise when viewed from +X so +X extrusion has CCW faces)
+            let profile: [(y: Float, z: Float, ny: Float, nz: Float)] = [
+                (-hy,     -hz,     0,      -1),
+                (-hy,      hz - b, 0,      -1),
+                (-hy,      hz - b, -0.707,  0.707),
+                (-hy + b,  hz,     -0.707,  0.707),
+                (-hy + b,  hz,      0,      1),
+                ( hy - b,  hz,      0,      1),
+                ( hy - b,  hz,      0.707,  0.707),
+                ( hy,      hz - b,  0.707,  0.707),
+                ( hy,      hz - b,  0,      1),
+                ( hy,     -hz,      0,      1),
+            ]
+            // Use discrete faceted segments along profile with smooth interpolated normals on bevels
+            var positions: [SIMD3<Float>] = []
+            var normals: [SIMD3<Float>] = []
+            var uvs: [SIMD2<Float>] = []
+            var indices: [UInt32] = []
+
+            let segPairs: [(Int, Int, SIMD3<Float>)] = [
+                (4, 5, SIMD3(0, 0, 1)),                       // Front flat lip
+                (6, 7, simd_normalize(SIMD3(0, 0.72, 0.70))), // Top-front soft chamfer
+                (2, 3, simd_normalize(SIMD3(0, -0.72, 0.70))),// Bottom-front soft chamfer
+                (8, 9, SIMD3(0, 1, 0)),                       // Top face
+                (0, 1, SIMD3(0, -1, 0)),                      // Bottom face
+            ]
+            var vCursor: Float = 0
+            for (i0, i1, n) in segPairs {
+                let pA = profile[i0]
+                let pB = profile[i1]
+                let segLen = hypot(pB.y - pA.y, pB.z - pA.z) * invTile
+                let base = UInt32(positions.count)
+                positions.append(contentsOf: [
+                    SIMD3(-hx, pA.y, pA.z),
+                    SIMD3( hx, pA.y, pA.z),
+                    SIMD3( hx, pB.y, pB.z),
+                    SIMD3(-hx, pB.y, pB.z),
+                ])
+                normals.append(contentsOf: [n, n, n, n])
+                uvs.append(contentsOf: [
+                    SIMD2(0, vCursor),
+                    SIMD2(uX, vCursor),
+                    SIMD2(uX, vCursor + segLen),
+                    SIMD2(0, vCursor + segLen),
+                ])
+                indices.append(contentsOf: [base, base + 1, base + 2, base, base + 2, base + 3])
+                vCursor += segLen
+            }
+
+            var desc = MeshDescriptor(name: "beveled-plank")
+            desc.positions = MeshBuffer(positions)
+            desc.normals = MeshBuffer(normals)
+            desc.textureCoordinates = MeshBuffer(uvs)
+            desc.primitives = .triangles(indices)
+            return try? MeshResource.generate(from: [desc])
+        }
+
+        /// Upright mahogany side stile with a soft 2mm chamfer on its inner front corner
+        /// so the frame-to-cavity transition catches warm light smoothly with zero jagged edge.
+        private func makeBeveledStileMesh(size: SIMD3<Float>, tileMeters: Float, bevelInnerRight: Bool) -> MeshResource? {
+            let hx = size.x * 0.5
+            let hy = size.y * 0.5
+            let hz = size.z * 0.5
+            let b = min(Float(0.0022), hx * 0.35)
+            let invTile = 1.0 / max(0.01, tileMeters)
+            let uY = size.y * invTile
+
+            var positions: [SIMD3<Float>] = []
+            var normals: [SIMD3<Float>] = []
+            var uvs: [SIMD2<Float>] = []
+            var indices: [UInt32] = []
+
+            func addVerticalQuad(_ x0: Float, _ z0: Float, _ x1: Float, _ z1: Float, normal: SIMD3<Float>) {
+                let w = hypot(x1 - x0, z1 - z0) * invTile
+                let base = UInt32(positions.count)
+                positions.append(contentsOf: [
+                    SIMD3(x0, -hy, z0),
+                    SIMD3(x1, -hy, z1),
+                    SIMD3(x1,  hy, z1),
+                    SIMD3(x0,  hy, z0),
+                ])
+                normals.append(contentsOf: [normal, normal, normal, normal])
+                uvs.append(contentsOf: [
+                    SIMD2(0, 0),
+                    SIMD2(w, 0),
+                    SIMD2(w, uY),
+                    SIMD2(0, uY),
+                ])
+                indices.append(contentsOf: [base, base + 1, base + 2, base, base + 2, base + 3])
+            }
+
+            if bevelInnerRight {
+                // Left cabinet stile: chamfer the (+hx, +hz) inner-front corner
+                addVerticalQuad(-hx, hz, hx - b, hz, normal: SIMD3(0, 0, 1))
+                addVerticalQuad(hx - b, hz, hx, hz - b, normal: simd_normalize(SIMD3(0.7, 0, 0.7)))
+                addVerticalQuad(hx, hz - b, hx, -hz, normal: SIMD3(1, 0, 0))
+                addVerticalQuad(-hx, -hz, -hx, hz, normal: SIMD3(-1, 0, 0))
+            } else {
+                // Right cabinet stile: chamfer the (-hx, +hz) inner-front corner
+                addVerticalQuad(-hx + b, hz, hx, hz, normal: SIMD3(0, 0, 1))
+                addVerticalQuad(-hx, hz - b, -hx + b, hz, normal: simd_normalize(SIMD3(-0.7, 0, 0.7)))
+                addVerticalQuad(-hx, -hz, -hx, hz - b, normal: SIMD3(-1, 0, 0))
+                addVerticalQuad(hx, hz, hx, -hz, normal: SIMD3(1, 0, 0))
+            }
+
+            var desc = MeshDescriptor(name: "beveled-stile")
             desc.positions = MeshBuffer(positions)
             desc.normals = MeshBuffer(normals)
             desc.textureCoordinates = MeshBuffer(uvs)

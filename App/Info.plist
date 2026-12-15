@@ -42,6 +42,10 @@
 	<string>用于录下你的阅读感想并在本机转写。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>用于把你的语音感想转成可编辑文字。</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>LXGWWenKaiLite-Regular.ttf</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>
