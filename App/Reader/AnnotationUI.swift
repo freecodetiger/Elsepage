@@ -10,10 +10,10 @@ extension HighlightColor {
     /// translucent highlight decorations: these must stay visible on material.
     var annotationColor: Color {
         switch self {
-        case .yellow: Color(red: 0.96, green: 0.78, blue: 0.24)
-        case .green: Color(red: 0.36, green: 0.72, blue: 0.43)
-        case .blue: Color(red: 0.32, green: 0.56, blue: 0.90)
-        case .pink: Color(red: 0.90, green: 0.42, blue: 0.61)
+        case .yellow: Color(red: 0.784, green: 0.608, blue: 0.259) // #C89B42 暖琥珀铅
+        case .green: Color(red: 0.306, green: 0.522, blue: 0.408)  // #4E8568 松黛绿铅
+        case .blue: Color(red: 0.329, green: 0.471, blue: 0.573)   // #547892 青灰黛蓝
+        case .pink: Color(red: 0.753, green: 0.451, blue: 0.408)   // #C07368 淡赤陶粉
         }
     }
 
@@ -129,8 +129,8 @@ struct ReaderAnnotationOverlays: View {
             }
             .frame(width: fullSize.width, height: fullSize.height)
             .position(x: fullSize.width / 2, y: fullSize.height / 2)
-            .animation(ElsepageTheme.Motion.quick, value: model.annotationMenu)
-            .animation(ElsepageTheme.Motion.quick, value: model.transientNotice)
+            .animation(ElsepageMotion.quick, value: model.annotationMenu)
+            .animation(ElsepageMotion.quick, value: model.transientNotice)
         }
         .ignoresSafeArea()
     }
@@ -309,9 +309,7 @@ struct AnnotationConflictMenu: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.primary.opacity(0.08)))
-        .shadow(color: .black.opacity(0.14), radius: 16, y: 7)
+        .elsepageFloatingGlass(Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityLabel("重叠标注选择")
     }
@@ -381,9 +379,7 @@ struct HighlightMenu: View {
             .padding(.leading, 6)
             .padding(.trailing, 10)
             .padding(.vertical, 4)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(.primary.opacity(0.08)))
-            .shadow(color: .black.opacity(0.14), radius: 16, y: 7)
+            .elsepageFloatingGlass(Capsule())
             .accessibilityElement(children: .contain)
             .accessibilityLabel("高亮菜单")
         }
@@ -453,9 +449,7 @@ struct TransientNoticePill: View {
         }
         .padding(.horizontal, ElsepageSpacing.lg)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.primary.opacity(0.08)))
-        .shadow(color: .black.opacity(0.14), radius: 16, y: 7)
+        .elsepageFloatingGlass(Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(label)，\(canUndo ? "可以撤销" : "通知")")
         // A11Y-02: the pill is transient, so VoiceOver users get the same
@@ -573,9 +567,9 @@ struct NoteEditorSheet: View {
             if let excerpt {
                 ScrollView {
                     Text(excerpt)
-                        .font(ElsepageFont.cjkBody)
-                        .lineSpacing(ElsepageCJK.bodyLineSpacing)
-                        .foregroundStyle(.secondary)
+                        .font(ElsepageFont.studyQuote)
+                        .lineSpacing(7)
+                        .foregroundStyle(ElsepageColor.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 92)
@@ -584,10 +578,19 @@ struct NoteEditorSheet: View {
             if mode == .preview {
                 ScrollView {
                     if trimmedText.isEmpty {
-                        ContentUnavailableView("还没有笔记", systemImage: "note.text")
-                            .frame(maxWidth: .infinity, minHeight: 180)
+                        VStack(spacing: 8) {
+                            Text("这张素笺还空着。")
+                                .font(ElsepageFont.studyEmptyWhisper)
+                                .tracking(0.5)
+                                .lineSpacing(8)
+                                .foregroundStyle(ElsepageColor.textPrimary)
+                            Text("提笔写下你的想法…")
+                                .font(.footnote)
+                                .foregroundStyle(ElsepageColor.textTertiary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 180)
                     } else {
-                        AgentMarkdownText(content: previewText, textStyle: .body)
+                        AgentMarkdownText(content: previewText, textStyle: .callout, lineSpacing: 7)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -598,7 +601,7 @@ struct NoteEditorSheet: View {
                     .focused($editorFocused)
                     .scrollContentBackground(.hidden)
                     .padding(8)
-                    .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: ElsepageRadius.card, style: .continuous))
+                    .background(ElsepageColor.surfaceSecondary, in: RoundedRectangle(cornerRadius: ElsepageRadius.card, style: .continuous))
                     .overlay(alignment: .topLeading) {
                         if trimmedText.isEmpty {
                             Text("写下你的想法…")
@@ -614,6 +617,7 @@ struct NoteEditorSheet: View {
             }
         }
         .padding(ElsepageSpacing.lg)
+        .studyPaperCanvas()
         .presentationDetents([.height(340), .large])
         .presentationDragIndicator(.visible)
         .onAppear {

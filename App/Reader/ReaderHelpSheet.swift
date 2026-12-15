@@ -59,7 +59,7 @@ struct ReaderHelpSheet: View {
             Divider()
             composer
         }
-        .background(Color.elsepageBackground)
+        .studyPaperCanvas()
         .presentationDetents([.height(184), .height(300), .medium, .large], selection: $selectedDetent)
         // No drag indicator: this temporary thread is deliberately not
         // swipe-dismissable, so the indicator would promise a gesture that
@@ -120,11 +120,13 @@ struct ReaderHelpSheet: View {
         HStack(spacing: ElsepageSpacing.sm) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("问 AI")
-                    .font(.headline.weight(.medium))
+                    .font(ElsepageFont.studySectionTitle)
+                    .tracking(0.4)
+                    .lineSpacing(5)
                 if let chapter = model.chapterTitle {
                     Text(chapter)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ElsepageColor.textSecondary)
                         .lineLimit(1)
                 }
             }
@@ -148,12 +150,12 @@ struct ReaderHelpSheet: View {
     private var quoteCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("选中原文")
-                .font(.caption2.weight(.medium))
+                .font(ElsepageFont.studyMeta)
                 .tracking(0.6)
                 .foregroundStyle(ElsepageColor.textTertiary)
             Text(model.selectedText)
-                .font(ElsepageFont.cjkBody)
-                .lineSpacing(ElsepageCJK.bodyLineSpacing)
+                .font(ElsepageFont.studyQuote)
+                .lineSpacing(7)
                 .foregroundStyle(ElsepageColor.textPrimary)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -164,14 +166,14 @@ struct ReaderHelpSheet: View {
         }
         .padding(.leading, 12)
         .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
                 .fill(ElsepageColor.accent)
-                .frame(width: 2.5)
+                .frame(width: 2)
                 .padding(.vertical, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .elsepageCardSurface(radius: 14)
+        .elsepageCardSurface(radius: 12)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("选中原文：\(model.selectedText)")
     }
@@ -260,7 +262,7 @@ struct ReaderHelpSheet: View {
                                         .foregroundStyle(Color.elsepageInteractive)
                                     Text(sourceTitle(for: evidence))
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(ElsepageColor.textSecondary)
                                         .multilineTextAlignment(.leading)
                                     Spacer(minLength: 0)
                                     Image(systemName: "arrow.up.right")
@@ -282,10 +284,10 @@ struct ReaderHelpSheet: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(sourceTitle(for: evidence))
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(ElsepageColor.textSecondary)
                                     Text("这条过去记录没有原文位置，无法跳转")
                                         .font(.caption2)
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(ElsepageColor.textTertiary)
                                 }
                                 Spacer(minLength: 0)
                             }
@@ -327,7 +329,7 @@ struct ReaderHelpSheet: View {
             Spacer()
         }
         .font(.subheadline)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(ElsepageColor.textSecondary)
         .opacity(model.canSave || isSaved ? 1 : 0.55)
     }
 
@@ -346,13 +348,13 @@ struct ReaderHelpSheet: View {
             if model.isLatestResponseTruncated {
                 Label("回答可能未完整显示，可以重试或继续追问。", systemImage: "exclamationmark.circle")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ElsepageColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let disclosure = model.contextDisclosure {
                 Label(disclosure, systemImage: "book.closed")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ElsepageColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -377,7 +379,7 @@ struct ReaderHelpSheet: View {
                     .onSubmit { model.sendComposer() }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(ElsepageColor.surfaceSecondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .accessibilityLabel("继续追问")
 
                 if model.isBusy {
@@ -401,7 +403,7 @@ struct ReaderHelpSheet: View {
                             .foregroundStyle(ElsepageColor.onAccent)
                             .frame(width: 44, height: 44)
                             .background(
-                                model.canSubmitComposer ? ElsepageColor.accent : Color.secondary.opacity(0.28),
+                                model.canSubmitComposer ? ElsepageColor.accent : ElsepageColor.textTertiary.opacity(0.35),
                                 in: Circle()
                             )
                     }
@@ -414,7 +416,7 @@ struct ReaderHelpSheet: View {
         .padding(.horizontal, ElsepageSpacing.lg)
         .padding(.top, ElsepageSpacing.sm)
         .padding(.bottom, ElsepageSpacing.sm)
-        .background(.ultraThinMaterial)
+        .background(ElsepageColor.surface)
     }
 
     @ViewBuilder private func turnBubble(_ turn: ReaderHelpTurn, isLatestAgent: Bool) -> some View {
@@ -430,32 +432,43 @@ struct ReaderHelpSheet: View {
     }
 
     private func userBubble(_ text: String) -> some View {
-        HStack {
-            Spacer(minLength: 32)
-            Text(text)
-                .font(.subheadline)
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .textSelection(.enabled)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("你的问题：\(text)")
+        Text(text)
+            .font(ElsepageFont.studyUserReflection)
+            .lineSpacing(8)
+            .foregroundStyle(ElsepageColor.textPrimary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("你的问题：\(text)")
     }
 
     private func agentBubble(
         _ text: String,
         provenance: AgentResponseProvenance?
     ) -> some View {
-        AgentMarkdownText(
-            content: text,
-            provenance: provenance ?? .init(evidence: [], citations: []),
-            openCitation: handleCitation,
-            citationStyle: .superscript
-        )
-        .padding(.vertical, 2)
+        VStack(alignment: .leading, spacing: 8) {
+            Text("页外")
+                .font(ElsepageFont.studyMeta)
+                .tracking(0.4)
+                .foregroundStyle(ElsepageColor.accent)
+            AgentMarkdownText(
+                content: text,
+                provenance: provenance ?? .init(evidence: [], citations: []),
+                openCitation: handleCitation,
+                textStyle: .callout,
+                citationStyle: .superscript,
+                lineSpacing: 7
+            )
+        }
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ElsepageColor.surfaceSecondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(ElsepageColor.accent)
+                .frame(width: 2)
+                .padding(.vertical, 12)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("AI 回答")
     }
@@ -486,7 +499,7 @@ struct ReaderHelpSheet: View {
                 .controlSize(.small)
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ElsepageColor.textSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)

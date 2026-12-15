@@ -175,8 +175,8 @@ private final class ReflectionUITextView: UITextView {
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
-        placeholderLabel.font = .preferredFont(forTextStyle: .body)
-        placeholderLabel.textColor = .placeholderText
+        placeholderLabel.font = ReflectionEditorTypography.font()
+        placeholderLabel.textColor = ReflectionEditorTypography.inkColor(ElsepagePalette.contentTertiary)
         placeholderLabel.adjustsFontForContentSizeCategory = true
         placeholderLabel.numberOfLines = 0
         placeholderLabel.isAccessibilityElement = false
@@ -203,6 +203,46 @@ private final class ReflectionUITextView: UITextView {
     func setPlaceholderVisible(_ visible: Bool) {
         placeholderLabel.isHidden = !visible
     }
+
+    func applyPlainText(_ value: String) {
+        let selection = selectedRange
+        let attributes = ReflectionEditorTypography.attributes()
+        attributedText = NSAttributedString(string: value, attributes: attributes)
+        typingAttributes = attributes
+        if selection.location <= attributedText.length {
+            selectedRange = selection
+        }
+    }
+}
+
+/// Private Study writing surface: user reflections are written in LXGW WenKai
+/// at 16.5pt with 1.65× leading, scaled with Dynamic Type.
+private enum ReflectionEditorTypography {
+    static let fontName = "LXGWWenKaiLite-Regular"
+    static let baseSize: CGFloat = 16.5
+    static let lineSpacing: CGFloat = 8
+
+    static func font() -> UIFont {
+        let base = UIFont(name: fontName, size: baseSize) ?? UIFont.preferredFont(forTextStyle: .body)
+        return UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
+    }
+
+    static func inkColor(_ pair: ElsepagePalette.ThemePair) -> UIColor {
+        UIColor { traits in
+            let resolved = pair.resolve(dark: traits.userInterfaceStyle == .dark)
+            return UIColor(red: resolved.red, green: resolved.green, blue: resolved.blue, alpha: 1)
+        }
+    }
+
+    static func attributes() -> [NSAttributedString.Key: Any] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
+        return [
+            .font: font(),
+            .paragraphStyle: paragraph,
+            .foregroundColor: inkColor(ElsepagePalette.contentPrimary),
+        ]
+    }
 }
 
 private struct ReflectionUIKitTextView: UIViewRepresentable {
@@ -227,8 +267,10 @@ private struct ReflectionUIKitTextView: UIViewRepresentable {
         let view = ReflectionUITextView()
         view.delegate = context.coordinator
         view.backgroundColor = .clear
-        view.font = .preferredFont(forTextStyle: .body)
+        view.font = ReflectionEditorTypography.font()
         view.adjustsFontForContentSizeCategory = true
+        view.textColor = ReflectionEditorTypography.inkColor(ElsepagePalette.contentPrimary)
+        view.typingAttributes = ReflectionEditorTypography.attributes()
         view.textContainerInset = .init(top: 8, left: 0, bottom: 8, right: 0)
         view.textContainer.lineFragmentPadding = 5
         view.textContainer.widthTracksTextView = true
@@ -241,7 +283,7 @@ private struct ReflectionUIKitTextView: UIViewRepresentable {
         view.showsHorizontalScrollIndicator = false
         view.setContentHuggingPriority(.defaultLow, for: .horizontal)
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        view.text = text
+        view.applyPlainText(text)
         view.placeholder = placeholder
         view.isEditable = isEditable
         view.onWidthChanged = { [weak coordinator = context.coordinator, weak view] in
@@ -269,7 +311,7 @@ private struct ReflectionUIKitTextView: UIViewRepresentable {
             uiText: view.text,
             hasMarkedText: view.markedTextRange != nil
         ) {
-            view.text = modelText
+            view.applyPlainText(modelText)
         }
         context.coordinator.updatePresentation(of: view, reportsMarkedText: false)
         context.coordinator.updateHeight(of: view, minimum: minimumHeight)
@@ -1084,7 +1126,7 @@ struct SessionReflectionSheet: View {
                         .padding(ElsepageSpacing.page)
                     }
                     .scrollDismissesKeyboard(.interactively)
-                    .background(ElsepageColor.canvas)
+                    .studyPaperCanvas()
                     Rectangle()
                         .fill(ElsepageColor.border)
                         .frame(height: ElsepageBorder.hairline)
@@ -1125,7 +1167,7 @@ struct SessionReflectionSheet: View {
             }
             // Reflection 完成 (PRD §10.3): the editor hands over to the saved
             // conversation with a quiet cross-fade.
-            .animation(ElsepageTheme.Motion.moment(reduceMotion), value: model.reflection?.id)
+            .animation(ElsepageMotion.moment(reduceMotion), value: model.reflection?.id)
             .navigationTitle("留下些什么")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1167,7 +1209,7 @@ struct SessionReflectionSheet: View {
             .task { await model.refreshPolish() }
             .achievementToast(model.achievements)
         }
-        .presentationBackground(Color.elsepageBackground)
+        .presentationBackground { Color.clear.studyPaperCanvas() }
         // Closing the editor must be a deliberate act. Swiping it away used to
         // count as "今天先不了"; the toolbar now says "这次不写", and a non-empty
         // draft asks before it is lost. A skip closes the card for this run
@@ -1196,9 +1238,10 @@ struct SessionReflectionSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             // Swiss draft card header: identity + raw/polished toggle
             HStack(spacing: ElsepageSpacing.sm) {
-                Text(model.showingOptimized ? "AI 优化版" : "我的原话")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(model.showingOptimized ? ElsepageColor.accent : ElsepageColor.textPrimary)
+                Text(model.showingOptimized ? "AI 优化版" : "落笔")
+                    .font(ElsepageFont.studyMeta)
+                    .tracking(0.2)
+                    .foregroundStyle(model.showingOptimized ? ElsepageColor.accent : ElsepageColor.textSecondary)
                 Spacer(minLength: 0)
                 if model.isOptimizing {
                     HStack(spacing: 6) {
@@ -1222,47 +1265,37 @@ struct SessionReflectionSheet: View {
                         .foregroundStyle(ElsepageColor.textTertiary)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
+            .padding(.horizontal, 2)
             .padding(.bottom, 8)
 
             ReflectionTextEditor(
                 text: $model.text,
-                placeholder: "写下一点此刻真正留下来的东西…",
+                placeholder: "合上书的这一刻，脑海里留下了什么？",
                 minimumHeight: 152
             )
-            .padding(.horizontal, 10)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 2)
+            .padding(.bottom, 6)
             .accessibilityLabel("本次阅读感想")
 
             Rectangle()
-                .fill(ElsepageColor.border.opacity(0.75))
+                .fill(ElsepageColor.border)
                 .frame(height: ElsepageBorder.hairline)
-                .padding(.horizontal, 14)
 
             HStack(spacing: ElsepageSpacing.sm) {
                 Text(draftFooterHint)
-                    .font(.caption)
+                    .font(ElsepageFont.studyMeta)
                     .foregroundStyle(ElsepageColor.textTertiary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 let count = model.text.trimmingCharacters(in: .whitespacesAndNewlines).count
                 if count > 0 {
                     Text("\(count) 字")
-                        .font(.caption.weight(.medium))
-                        .monospacedDigit()
+                        .font(ElsepageFont.studyMeta)
                         .foregroundStyle(ElsepageColor.textSecondary)
                 }
             }
-            .padding(.horizontal, 14)
             .padding(.vertical, 10)
         }
-        .elsepageCardSurface(
-            radius: ElsepageRadius.card,
-            fill: ElsepageColor.surface,
-            border: true,
-            elevation: ElsepageElevation.card
-        )
     }
 
     private var draftFooterHint: String {
@@ -1286,28 +1319,44 @@ struct SessionReflectionSheet: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: ElsepageSpacing.md) {
-            // Swiss session telemetry strip
-            HStack(alignment: .firstTextBaseline, spacing: ElsepageSpacing.sm) {
-                Text(model.book.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(ElsepageColor.accent)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                if !sessionTelemetryParts.isEmpty {
-                    Text(sessionTelemetryParts.joined(separator: " · "))
-                        .font(.caption.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(ElsepageColor.textSecondary)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                ElsepageBookCover(
+                    image: nil,
+                    title: model.book.title,
+                    author: model.book.author,
+                    seed: ElsepageBookCoverMetrics.seed(for: model.book.id.rawValue),
+                    showsShadow: true,
+                    width: 28,
+                    cornerRadius: 3
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.book.title)
+                        .font(ElsepageFont.studyBookTitle)
+                        .tracking(0.2)
+                        .foregroundStyle(ElsepageColor.textPrimary)
                         .lineLimit(1)
+                    if !sessionTelemetryParts.isEmpty {
+                        Text(sessionTelemetryParts.joined(separator: " · "))
+                            .font(ElsepageFont.studyMeta)
+                            .foregroundStyle(ElsepageColor.textTertiary)
+                            .lineLimit(1)
+                    }
                 }
+                Spacer(minLength: 8)
             }
+
+            Rectangle()
+                .fill(ElsepageColor.border)
+                .frame(height: ElsepageBorder.hairline)
 
             if !anchorQuotes.isEmpty {
                 highlightAnchorCard(quotes: anchorQuotes)
             } else {
                 Text(durationLine)
-                    .font(.system(.title3, design: .default, weight: .regular))
+                    .font(ElsepageFont.studyEmptyWhisper)
+                    .tracking(0.5)
+                    .lineSpacing(8)
                     .foregroundStyle(ElsepageColor.textPrimary)
             }
 
@@ -1321,25 +1370,36 @@ struct SessionReflectionSheet: View {
 
     /// Compact context strip displayed above the saved conversation modules.
     private var savedSessionBanner: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: ElsepageSpacing.sm) {
-                Text("《\(model.book.title)》")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(ElsepageColor.accent)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                if !sessionTelemetryParts.isEmpty {
-                    Text(sessionTelemetryParts.joined(separator: " · "))
-                        .font(.caption.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(ElsepageColor.textSecondary)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
+                ElsepageBookCover(
+                    image: nil,
+                    title: model.book.title,
+                    author: model.book.author,
+                    seed: ElsepageBookCoverMetrics.seed(for: model.book.id.rawValue),
+                    showsShadow: true,
+                    width: 26,
+                    cornerRadius: 3
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.book.title)
+                        .font(ElsepageFont.studyBookTitle)
+                        .tracking(0.2)
+                        .foregroundStyle(ElsepageColor.textPrimary)
                         .lineLimit(1)
+                    if !sessionTelemetryParts.isEmpty {
+                        Text(sessionTelemetryParts.joined(separator: " · "))
+                            .font(ElsepageFont.studyMeta)
+                            .foregroundStyle(ElsepageColor.textTertiary)
+                            .lineLimit(1)
+                    }
                 }
+                Spacer(minLength: 8)
             }
             if let firstQuote = anchorQuotes.first {
                 Text("「\(firstQuote)」")
-                    .font(.footnote)
-                    .lineSpacing(ElsepageCJK.bodyLineSpacing)
+                    .font(ElsepageFont.studyQuote)
+                    .lineSpacing(7)
                     .foregroundStyle(ElsepageColor.textSecondary)
                     .lineLimit(2)
                     .padding(.leading, 10)
@@ -1349,6 +1409,9 @@ struct SessionReflectionSheet: View {
                             .frame(width: 2)
                     }
             }
+            Rectangle()
+                .fill(ElsepageColor.border)
+                .frame(height: ElsepageBorder.hairline)
         }
         .padding(.bottom, 2)
     }
@@ -1359,9 +1422,10 @@ struct SessionReflectionSheet: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("刚刚划下的句子 · 触发思考")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(ElsepageColor.textSecondary)
+                Text("刚刚划下的句子")
+                    .font(ElsepageFont.studyMeta)
+                    .tracking(0.2)
+                    .foregroundStyle(ElsepageColor.textTertiary)
                 Spacer(minLength: 0)
                 if quotes.count > 1 {
                     Button {
@@ -1371,15 +1435,12 @@ struct SessionReflectionSheet: View {
                     } label: {
                         HStack(spacing: 3) {
                             Text("\(safeIndex + 1) / \(quotes.count)")
-                                .font(.caption.weight(.semibold))
-                                .monospacedDigit()
+                                .font(ElsepageFont.studyMeta)
                             Image(systemName: "chevron.right")
                                 .font(.caption2.weight(.semibold))
                         }
                         .foregroundStyle(ElsepageColor.accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(ElsepageColor.accentSoft, in: Capsule())
+                        .frame(minHeight: 32)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("切换下一条本次划线")
@@ -1387,10 +1448,9 @@ struct SessionReflectionSheet: View {
             }
 
             Text("「\(quote)」")
-                .font(ElsepageFont.cjkBody)
-                .lineSpacing(ElsepageCJK.bodyLineSpacing)
+                .font(ElsepageFont.studyQuote)
+                .lineSpacing(7)
                 .foregroundStyle(ElsepageColor.textPrimary)
-                .lineSpacing(5)
                 .lineLimit(4)
         }
         .padding(.vertical, 12)
@@ -1410,7 +1470,7 @@ struct SessionReflectionSheet: View {
                 style: .continuous
             )
             .fill(ElsepageColor.accent)
-            .frame(width: 3)
+            .frame(width: 2)
         }
         .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1500,25 +1560,6 @@ struct ReflectionConversationView: View {
     @State private var isComposerFocused = false
     @AppStorage("profile.userDisplayName") private var userDisplayName = "我"
     @AppStorage("profile.assistantDisplayName") private var assistantDisplayName = "页外"
-    @AppStorage("profile.userAvatarSymbol") private var userAvatarSymbol = "person.crop.circle.fill"
-    @AppStorage("profile.assistantAvatarSymbol") private var assistantAvatarSymbol = "cpu"
-
-    private var userAuthorship: MessageAuthorship {
-        MessageAuthorship(
-            name: normalizedIdentity(userDisplayName, fallback: "我"),
-            avatarSymbolName: userAvatarSymbol,
-            style: .user
-        )
-    }
-
-    private var assistantAuthorship: MessageAuthorship {
-        MessageAuthorship(
-            name: normalizedIdentity(assistantDisplayName, fallback: "页外"),
-            avatarSymbolName: assistantAvatarSymbol,
-            style: .assistant
-        )
-    }
-
     private func normalizedIdentity(_ value: String, fallback: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? fallback : trimmed
@@ -1535,17 +1576,20 @@ struct ReflectionConversationView: View {
                             .foregroundStyle(ElsepageColor.textSecondary)
                     }
 
-                    // Primary user reflection module (highest visual authority)
-                    VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text("我的原话")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(ElsepageColor.textPrimary)
-                            Spacer(minLength: 8)
-                            Text(ElsepageDateFormat.dateTime(model.reflection.createdAt))
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(ElsepageColor.textTertiary)
+                    // Primary user reflection module (highest visual authority):
+                    // written straight onto the cotton paper in WenKai.
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !model.messages.isEmpty || model.isResponding || model.pendingUserMessage != nil {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(normalizedIdentity(userDisplayName, fallback: "我"))
+                                    .font(ElsepageFont.studyMeta)
+                                    .tracking(0.4)
+                                    .foregroundStyle(ElsepageColor.textSecondary)
+                                Spacer(minLength: 8)
+                                Text(ElsepageDateFormat.dateTime(model.reflection.createdAt))
+                                    .font(ElsepageFont.studyMeta)
+                                    .foregroundStyle(ElsepageColor.textTertiary)
+                            }
                         }
                         userTurn(
                             text: rootTextOverride ?? model.reflection.displayText,
@@ -1559,14 +1603,7 @@ struct ReflectionConversationView: View {
                             .padding(.top, 2)
                         }
                     }
-                    .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .elsepageCardSurface(
-                        radius: ElsepageRadius.card,
-                        fill: ElsepageColor.surface,
-                        border: true,
-                        elevation: ElsepageElevation.card
-                    )
 
                     ForEach(model.messages) { message in
                         if message.author == .agent {
@@ -1577,68 +1614,68 @@ struct ReflectionConversationView: View {
                     }
 
                     if let pending = model.pendingUserMessage {
-                        VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
+                        VStack(alignment: .leading, spacing: 8) {
                             SelectableTextBody(
                                 content: pending.content,
-                                authorship: userAuthorship
+                                textStyle: .body,
+                                fontName: ReflectionEditorTypography.fontName,
+                                fontSize: ReflectionEditorTypography.baseSize,
+                                lineSpacing: ReflectionEditorTypography.lineSpacing
                             )
                             switch pending.deliveryState {
                             case .sending:
                                 Label("发送中…", systemImage: "clock")
-                                    .font(.caption)
+                                    .font(ElsepageFont.studyMeta)
                                     .foregroundStyle(ElsepageColor.textSecondary)
                             case .failed:
                                 Button("重新发送") {
                                     Task { await model.retryPendingSend() }
                                 }
-                                .font(.caption.weight(.semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(ElsepageColor.accent)
                                 .frame(minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())
                             }
                         }
-                        .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .elsepageCardSurface(
-                            radius: ElsepageRadius.card,
-                            fill: ElsepageColor.surface,
-                            border: true
-                        )
                         .id(pending.id)
                     }
 
                     if !model.streamingResponse.isEmpty || model.isResponding {
-                        VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.mini)
-                                Text(model.streamingResponse.isEmpty ? "页外正在理解你的表达…" : "页外回应")
-                                    .font(.caption.weight(.semibold))
+                        if model.streamingResponse.isEmpty {
+                            HStack(spacing: 8) {
+                                StudyBreathingDot()
+                                Text("页外正在翻阅你的笔记…")
+                                    .font(ElsepageFont.studyEmptyWhisper)
+                                    .tracking(0.5)
+                                    .foregroundStyle(ElsepageColor.textSecondary)
+                            }
+                            .padding(.vertical, 6)
+                        } else {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(normalizedIdentity(assistantDisplayName, fallback: "页外"))
+                                    .font(ElsepageFont.studyMeta)
+                                    .tracking(0.4)
                                     .foregroundStyle(ElsepageColor.accent)
+                                AgentMarkdownText(
+                                    content: model.streamingResponse,
+                                    textStyle: .callout,
+                                    isSecondary: true,
+                                    lineSpacing: 7
+                                )
                             }
-                            if !model.streamingResponse.isEmpty {
-                                AgentMarkdownText(content: model.streamingResponse, isSecondary: true)
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            ElsepageColor.surfaceSecondary,
-                            in: RoundedRectangle(cornerRadius: ElsepageRadius.card, style: .continuous)
-                        )
-                        .overlay(alignment: .top) {
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: ElsepageRadius.card,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: 0,
-                                topTrailingRadius: ElsepageRadius.card,
-                                style: .continuous
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                ElsepageColor.surfaceSecondary,
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                             )
-                            .fill(ElsepageColor.accent)
-                            .frame(height: 2.5)
-                        }
-                        .overlay {
-                            RoundedRectangle(cornerRadius: ElsepageRadius.card, style: .continuous)
-                                .stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline)
+                            .overlay(alignment: .leading) {
+                                Rectangle()
+                                    .fill(ElsepageColor.accent)
+                                    .frame(width: 2)
+                                    .padding(.vertical, 12)
+                            }
                         }
                     }
                     Color.clear.frame(height: 1).id("reflection-agent-response")
@@ -1649,25 +1686,27 @@ struct ReflectionConversationView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(ElsepageColor.accent)
                                 .padding(.top, 2)
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 Text("关联过去的你")
-                                    .font(.caption.weight(.semibold))
+                                    .font(ElsepageFont.studyMeta)
+                                    .tracking(0.4)
                                     .foregroundStyle(ElsepageColor.accent)
                                 Text(connected.originalText)
-                                    .font(.subheadline)
-                                    .foregroundStyle(ElsepageColor.textSecondary)
+                                    .font(ElsepageFont.studyQuote)
+                                    .lineSpacing(7)
+                                    .foregroundStyle(ElsepageColor.textPrimary)
                                     .lineLimit(3)
                             }
                         }
                         .padding(13)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            ElsepageColor.accentSoft,
+                            ElsepageColor.surface,
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                         )
                         .overlay {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(ElsepageColor.accent.opacity(0.24), lineWidth: ElsepageBorder.hairline)
+                                .stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline)
                         }
                     }
 
@@ -1721,7 +1760,6 @@ struct ReflectionConversationView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
-            .background(ElsepageColor.canvas)
             .onChange(of: isComposerFocused) { _, focused in
                 Perf.shared.event("composer.focus changed=\(focused)")
             }
@@ -1739,7 +1777,7 @@ struct ReflectionConversationView: View {
                 if !isEmpty { proxy.scrollTo("reflection-agent-response", anchor: .bottom) }
             }
         }
-        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .studyPaperCanvas()
         .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .task { await model.load() }
@@ -1766,15 +1804,15 @@ struct ReflectionConversationView: View {
         let hasProvenance = showsInlineProvenance && !provenanceData.evidence.isEmpty
 
         return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("\(normalizedIdentity(assistantDisplayName, fallback: "页外"))回应")
-                        .font(.caption.weight(.semibold))
+                    Text(normalizedIdentity(assistantDisplayName, fallback: "页外"))
+                        .font(ElsepageFont.studyMeta)
+                        .tracking(0.4)
                         .foregroundStyle(ElsepageColor.accent)
                     Spacer(minLength: 8)
                     Text(ElsepageDateFormat.dateTime(message.createdAt))
-                        .font(.caption)
-                        .monospacedDigit()
+                        .font(ElsepageFont.studyMeta)
                         .foregroundStyle(ElsepageColor.textTertiary)
                 }
 
@@ -1782,7 +1820,9 @@ struct ReflectionConversationView: View {
                     content: message.content,
                     provenance: provenanceData,
                     openCitation: openCitation,
-                    authorship: assistantAuthorship
+                    textStyle: .callout,
+                    citationStyle: .label,
+                    lineSpacing: 7
                 )
                 .copyMessageContextMenu(
                     content: message.content,
@@ -1804,41 +1844,35 @@ struct ReflectionConversationView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             ElsepageColor.surfaceSecondary,
-            in: RoundedRectangle(cornerRadius: ElsepageRadius.card, style: .continuous)
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
-        .overlay(alignment: .top) {
-            UnevenRoundedRectangle(
-                topLeadingRadius: ElsepageRadius.card,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
-                topTrailingRadius: ElsepageRadius.card,
-                style: .continuous
-            )
-            .fill(ElsepageColor.accent)
-            .frame(height: 2.5)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: ElsepageRadius.card, style: .continuous)
-                .stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(ElsepageColor.accent)
+                .frame(width: 2)
+                .padding(.vertical, 12)
         }
     }
 
     private func swissFollowUpUserModule(for message: ReflectionMessage) -> some View {
-        VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(normalizedIdentity(userDisplayName, fallback: "我"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(ElsepageColor.textPrimary)
+                    .font(ElsepageFont.studyMeta)
+                    .tracking(0.4)
+                    .foregroundStyle(ElsepageColor.textSecondary)
                 Spacer(minLength: 8)
                 Text(ElsepageDateFormat.dateTime(message.createdAt))
-                    .font(.caption)
-                    .monospacedDigit()
+                    .font(ElsepageFont.studyMeta)
                     .foregroundStyle(ElsepageColor.textTertiary)
             }
 
             SelectableTextBody(
                 content: message.content,
-                authorship: userAuthorship
+                textStyle: .body,
+                fontName: ReflectionEditorTypography.fontName,
+                fontSize: ReflectionEditorTypography.baseSize,
+                lineSpacing: ReflectionEditorTypography.lineSpacing
             )
             .copyMessageContextMenu(
                 content: message.content,
@@ -1856,19 +1890,16 @@ struct ReflectionConversationView: View {
                 )
             }
         }
-        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .elsepageCardSurface(
-            radius: ElsepageRadius.card,
-            fill: ElsepageColor.surface,
-            border: true
-        )
     }
 
     private func userTurn(text: String, canDelete: Bool) -> some View {
         SelectableTextBody(
             content: text,
-            authorship: userAuthorship
+            textStyle: .body,
+            fontName: ReflectionEditorTypography.fontName,
+            fontSize: ReflectionEditorTypography.baseSize,
+            lineSpacing: ReflectionEditorTypography.lineSpacing
         )
         .copyMessageContextMenu(
             content: text,
@@ -1887,17 +1918,31 @@ struct ReflectionConversationView: View {
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(shown) { evidence in
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 Text(evidence.title ?? evidence.kind.title)
-                                    .font(.caption.weight(.semibold))
+                                    .font(ElsepageFont.studyBookTitle)
+                                    .tracking(0.2)
+                                    .foregroundStyle(ElsepageColor.textSecondary)
                                 Text(evidence.excerpt)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .font(ElsepageFont.studyQuote)
+                                    .lineSpacing(7)
+                                    .foregroundStyle(ElsepageColor.textPrimary)
                                     .lineLimit(3)
                                 if evidence.locator != nil {
-                                    Button("回到原文") { openCitation?(evidence) }
-                                        .font(.caption)
+                                    Button("回看原文") { openCitation?(evidence) }
+                                        .font(.footnote.weight(.medium))
+                                        .foregroundStyle(ElsepageColor.accent)
+                                        .frame(minHeight: 44, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                        .buttonStyle(.plain)
                                 }
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(ElsepageColor.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(ElsepageColor.border, lineWidth: ElsepageBorder.hairline)
                             }
                         }
                     }
@@ -1935,6 +1980,26 @@ struct ReflectionConversationView: View {
         }
         if disclosure.connectedReflectionID != nil { parts.append("连接过去的一则想法") }
         return parts.joined(separator: "，")
+    }
+}
+
+/// Slowly breathing pine dot shown while 「页外」 is thinking.
+private struct StudyBreathingDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var breathing = false
+
+    var body: some View {
+        Circle()
+            .fill(ElsepageColor.accent)
+            .frame(width: 6, height: 6)
+            .opacity(breathing ? 0.3 : 1)
+            .scaleEffect(breathing ? 0.8 : 1)
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: 1.15).repeatForever(autoreverses: true),
+                value: breathing
+            )
+            .onAppear { breathing = true }
+            .accessibilityHidden(true)
     }
 }
 
@@ -2019,12 +2084,12 @@ private struct ReflectionComposer: View {
                     Circle().fill(Color.elsepageDanger).frame(width: 8, height: 8)
                     Text("正在聆听，你可以慢慢说完整")
                         .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ElsepageColor.textSecondary)
                 }
             } else if let voiceNotice {
                 Text(voiceNotice)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ElsepageColor.textSecondary)
             }
 
             ReflectionTextEditor(
@@ -2108,7 +2173,7 @@ private struct ReflectionComposer: View {
 
             if let clearedDraft {
                 HStack {
-                    Text("已清空全部内容").font(.footnote).foregroundStyle(.secondary)
+                    Text("已清空全部内容").font(.footnote).foregroundStyle(ElsepageColor.textSecondary)
                     Spacer()
                     Button("撤销") {
                         model.draft = clearedDraft

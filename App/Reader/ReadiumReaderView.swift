@@ -577,10 +577,10 @@ struct ReadiumReaderView: UIViewControllerRepresentable {
 
         private static func color(for color: HighlightColor) -> UIColor {
             switch color {
-            case .yellow: UIColor(red: 0.94, green: 0.78, blue: 0.30, alpha: 0.28)
-            case .green: .systemGreen.withAlphaComponent(0.35)
-            case .blue: .systemBlue.withAlphaComponent(0.30)
-            case .pink: .systemPink.withAlphaComponent(0.32)
+            case .yellow: UIColor(red: 200 / 255, green: 155 / 255, blue: 66 / 255, alpha: 0.26)
+            case .green: UIColor(red: 78 / 255, green: 133 / 255, blue: 104 / 255, alpha: 0.25)
+            case .blue: UIColor(red: 84 / 255, green: 120 / 255, blue: 146 / 255, alpha: 0.24)
+            case .pink: UIColor(red: 192 / 255, green: 115 / 255, blue: 104 / 255, alpha: 0.25)
             }
         }
 

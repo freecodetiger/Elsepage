@@ -317,15 +317,15 @@ struct VoiceReflectionControls: View {
             ProgressView("正在请求权限…")
                 .font(.footnote)
         } else if let failure = recorder.state.failureMessage {
-            Text(failure).font(.footnote).foregroundStyle(.secondary)
+            Text(failure).font(.footnote).foregroundStyle(ElsepageColor.textSecondary)
         } else if recorder.isRecording {
             Text("正在转写…点击或松手结束")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ElsepageColor.textSecondary)
         } else if recorder.state.hasTranscript {
             Text("已转写，可继续编辑或续录")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ElsepageColor.textSecondary)
         }
     }
 
@@ -405,7 +405,7 @@ struct VoiceReflectionControls: View {
     private var unavailableHint: some View {
         Text(speechAvailability.message ?? "")
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ElsepageColor.textSecondary)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -603,7 +603,7 @@ struct ReflectionAudioAttachment: View {
 
                 Text(Self.timeText(model.currentTime))
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ElsepageColor.textSecondary)
                     .frame(width: 38, alignment: .trailing)
 
                 if let waveform = model.waveform, !waveform.peaks.isEmpty {
@@ -634,7 +634,7 @@ struct ReflectionAudioAttachment: View {
 
                 Text(Self.timeText(model.duration))
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ElsepageColor.textSecondary)
                     .frame(width: 38, alignment: .leading)
 
                 if let onDelete {
@@ -656,12 +656,12 @@ struct ReflectionAudioAttachment: View {
                 Text(Self.audioLabel(model.metadata))
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ElsepageColor.textSecondary)
 
             if let errorMessage = model.errorMessage {
                 Text(errorMessage)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ElsepageColor.textSecondary)
             }
         }
         .task {

@@ -80,7 +80,7 @@ struct ReaderScreen: View {
             }
         }
         .animation(ElsepageMotion.interactive(reduceMotion: reduceMotion), value: model.showsControls)
-        .animation(ElsepageTheme.Motion.moment(reduceMotion), value: model.isPrepared)
+        .animation(ElsepageMotion.moment(reduceMotion), value: model.isPrepared)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .statusBarHidden(model.isPrepared && !model.showsControls)
@@ -282,7 +282,8 @@ struct ReaderScreen: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 Text(model.book.title)
-                    .font(ElsepageFont.subheadline.weight(.semibold))
+                    .font(ElsepageFont.studyBookTitle)
+                    .tracking(0.2)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 if let chapter = model.currentChapterTitle {
@@ -476,7 +477,19 @@ private struct ContentsSheet: View {
         NavigationStack {
             Group {
                 if model.chapters.isEmpty {
-                    ContentUnavailableView("没有目录", systemImage: "list.bullet.indent", description: Text("这本 EPUB 没有提供章节目录。"))
+                    VStack(spacing: 10) {
+                        Text("这本书没有留下目录。")
+                            .font(ElsepageFont.studyEmptyWhisper)
+                            .tracking(0.5)
+                            .lineSpacing(8)
+                            .foregroundStyle(ElsepageColor.textPrimary)
+                            .multilineTextAlignment(.center)
+                        Text("仍可顺着正文慢慢读下去。")
+                            .font(.footnote)
+                            .foregroundStyle(ElsepageColor.textTertiary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 24)
                 } else {
                     ScrollViewReader { proxy in
                         List(model.chapters) { chapter in
@@ -498,9 +511,11 @@ private struct ContentsSheet: View {
                                 .frame(minHeight: ElsepageSpacing.controlHeight)
                             }
                             .id(chapter.id)
+                            .listRowBackground(ElsepageColor.surface)
                             .accessibilityHint("跳转到这一章")
                         }
                         .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
                         .onAppear {
                             // Open the table of contents at the chapter being
                             // read, not at the book's first page.
@@ -510,6 +525,7 @@ private struct ContentsSheet: View {
                     }
                 }
             }
+            .studyPaperCanvas()
             .navigationTitle("目录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
@@ -528,26 +544,46 @@ private struct ReaderSearchSheet: View {
             Group {
                 if model.isSearching { ProgressView("正在搜索…") }
                 else if model.searchResults.isEmpty {
-                    ContentUnavailableView(
-                        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "搜索正文" : "没有找到结果",
-                        systemImage: "magnifyingglass",
-                        description: Text(query.isEmpty ? "输入关键词查找书中内容。" : "试试更短或不同的关键词。")
-                    )
+                    let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                    VStack(spacing: 10) {
+                        Text(trimmedQuery.isEmpty ? "翻找这本书里的句子。" : "书房里暂未翻到与「\(trimmedQuery)」相关的痕迹。")
+                            .font(ElsepageFont.studyEmptyWhisper)
+                            .tracking(0.5)
+                            .lineSpacing(8)
+                            .foregroundStyle(ElsepageColor.textPrimary)
+                            .multilineTextAlignment(.center)
+                        Text(trimmedQuery.isEmpty ? "输入关键词，查找书中内容。" : "换一个词，或回书架慢慢翻找。")
+                            .font(.footnote)
+                            .foregroundStyle(ElsepageColor.textTertiary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 24)
                 } else {
                     List(model.searchResults) { result in
                         Button {
                             model.jump(to: result.locator); dismiss()
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(result.excerpt).foregroundStyle(.primary).lineLimit(3)
+                                Text(result.excerpt)
+                                    .font(ElsepageFont.studyQuote)
+                                    .lineSpacing(7)
+                                    .foregroundStyle(ElsepageColor.textPrimary)
+                                    .lineLimit(3)
                                 if let context = result.locator.textBefore {
-                                    Text(context).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(context)
+                                        .font(ElsepageFont.studyMeta)
+                                        .foregroundStyle(ElsepageColor.textSecondary)
+                                        .lineLimit(1)
                                 }
                             }
                         }
-                    }.listStyle(.plain)
+                        .listRowBackground(ElsepageColor.surface)
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                 }
             }
+            .studyPaperCanvas()
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索本书")
@@ -591,14 +627,12 @@ private struct ReaderAnnotationsSheet: View {
         NavigationStack {
             Group {
                 if model.highlights.isEmpty && model.notes.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "highlighter")
-                            .font(.system(size: 26, weight: .ultraLight))
-                            .foregroundStyle(ElsepageColor.textTertiary)
-                            .accessibilityHidden(true)
-                        Text("还没有标注")
-                            .font(ElsepageFont.cjkCardLead)
-                            .foregroundStyle(ElsepageColor.textSecondary)
+                    VStack(spacing: 10) {
+                        Text("尚无手账批注。")
+                            .font(ElsepageFont.studyEmptyWhisper)
+                            .tracking(0.5)
+                            .lineSpacing(8)
+                            .foregroundStyle(ElsepageColor.textPrimary)
                         Text("选中文字即可添加高亮或批注")
                             .font(.footnote)
                             .foregroundStyle(ElsepageColor.textTertiary)
@@ -611,15 +645,15 @@ private struct ReaderAnnotationsSheet: View {
                                 Button { onSelect(annotation) } label: {
                                     VStack(alignment: .leading, spacing: 8) {
                                         Text(annotation.locator.textHighlight ?? "原文位置")
-                                            .font(ElsepageFont.cjkBody)
-                                            .lineSpacing(ElsepageCJK.bodyLineSpacing)
+                                            .font(ElsepageFont.studyQuote)
+                                            .lineSpacing(7)
                                             .foregroundStyle(ElsepageColor.textPrimary)
                                             .multilineTextAlignment(.leading)
                                             .lineLimit(3)
                                         if let note = annotation.note {
                                             Text(note.body)
-                                                .font(.subheadline)
-                                                .lineSpacing(4)
+                                                .font(ElsepageFont.studyAssistantBody)
+                                                .lineSpacing(7)
                                                 .foregroundStyle(ElsepageColor.textSecondary)
                                                 .multilineTextAlignment(.leading)
                                                 .lineLimit(2)
@@ -632,20 +666,20 @@ private struct ReaderAnnotationsSheet: View {
                                                     .accessibilityHidden(true)
                                             }
                                             Text(model.annotationLocationLabel(for: annotation.locator))
-                                                .font(.caption.monospacedDigit())
+                                                .font(ElsepageFont.studyMeta)
                                                 .foregroundStyle(ElsepageColor.textTertiary)
                                         }
                                     }
                                     .padding(.leading, 12)
                                     .overlay(alignment: .leading) {
-                                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 1, style: .continuous)
                                             .fill(annotation.highlight?.color.annotationColor ?? ElsepageColor.accent)
-                                            .frame(width: 2.5)
+                                            .frame(width: 2)
                                             .padding(.vertical, 2)
                                     }
                                     .padding(14)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .elsepageCardSurface(radius: 14)
+                                    .elsepageCardSurface(radius: 12)
                                     // A11Y-02: excerpt + note + location read as one stop.
                                     .accessibilityElement(children: .combine)
                                 }
@@ -656,7 +690,7 @@ private struct ReaderAnnotationsSheet: View {
                     }
                 }
             }
-            .background(ElsepageColor.canvas.ignoresSafeArea())
+            .studyPaperCanvas()
             .navigationTitle("标注")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
@@ -718,16 +752,18 @@ private struct ReaderAppearanceSheet: View {
                         themeButton(.system, "自动", .gray)
                         themeButton(.light, "明亮", .white)
                         themeButton(.sepia, "柔和", .elsepageReaderSepia)
-                        themeButton(.dark, "深色", .black)
+                        themeButton(.dark, "深色", ElsepageColor.readerNight)
                     }
                     .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .contain)
                 }
+                .listRowBackground(ElsepageColor.surface)
                 Section("排版") {
                     settingSlider("字号", value: $model.preferences.fontSize, range: 0.8 ... 1.6)
                     settingSlider("行高", value: $model.preferences.lineHeight, range: 0.8 ... 2.0)
                     settingSlider("页边距", value: $model.preferences.pageMargins, range: 0.5 ... 2.0)
                 }
+                .listRowBackground(ElsepageColor.surface)
                 Section("阅读方式") {
                     Picker("阅读方式", selection: $model.preferences.readingMode) {
                         Text("分页").tag(ReadingMode.paginated)
@@ -736,9 +772,13 @@ private struct ReaderAppearanceSheet: View {
                     .pickerStyle(.segmented)
                     Text("章节内上下滚动，章节之间左右滑动。")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ElsepageColor.textSecondary)
                 }
+                .listRowBackground(ElsepageColor.surface)
             }
+            .scrollContentBackground(.hidden)
+            .studyPaperCanvas()
+            .tint(.elsepageInteractive)
             .navigationTitle("阅读设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -762,7 +802,12 @@ private struct ReaderAppearanceSheet: View {
                 Circle()
                     .fill(color)
                     .frame(width: 38, height: 38)
-                    .overlay(Circle().stroke(.secondary.opacity(0.35)))
+                    .overlay(
+                        Circle().stroke(
+                            model.preferences.theme == theme ? ElsepageColor.accent : ElsepageColor.border,
+                            lineWidth: model.preferences.theme == theme ? 1.5 : 0.5
+                        )
+                    )
                     .overlay {
                         if model.preferences.theme == theme {
                             Image(systemName: "checkmark")
@@ -770,7 +815,7 @@ private struct ReaderAppearanceSheet: View {
                                 .foregroundStyle(theme == .dark ? .white : .black)
                         }
                     }
-                Text(title).font(.caption2).foregroundStyle(.primary)
+                Text(title).font(.caption2).foregroundStyle(ElsepageColor.textPrimary)
             }
             .frame(maxWidth: .infinity)
             // A11Y-03: the whole cell (≥44pt tall) is the tap target.

@@ -37,6 +37,8 @@ enum ElsepageColor {
 
     // Reader & Private Study facets
     static let readerSepia = Color.elsepageReaderSepia
+    /// Fixed night-reading charcoal swatch for the appearance picker.
+    static let readerNight = Color(uiColor: UIColor(red: 21 / 255, green: 18 / 255, blue: 16 / 255, alpha: 1))
     static let facetThought = Color.elsepageFacetThought
     static let facetQuestion = Color.elsepageFacetQuestion
     static let facetMemory = Color.elsepageFacetMemory
@@ -60,14 +62,6 @@ enum ElsepageFont {
     static let footnote = Font.footnote
     static let caption = Font.caption
     static let caption2 = Font.caption2
-
-    // Native CJK / MUJI-aligned anti-fatigue scale (PingFang SC + SF Pro;
-    // avoids iOS `.design(.serif)` silent PingFang fallback mismatch).
-    static let cjkPageTitle = Font.system(.title, design: .default, weight: .regular)
-    static let cjkCardTitle = Font.system(.callout, design: .default, weight: .medium)
-    static let cjkCardLead = Font.system(.callout, design: .default, weight: .regular)
-    static let cjkBody = Font.system(.subheadline, design: .default, weight: .regular)
-    static let cjkMeta = Font.system(.caption, design: .default, weight: .regular)
 
     static let bookTitle = Font.system(.title3, design: .default, weight: .regular)
     static let serifBody = Font.system(.body, design: .default, weight: .regular)
@@ -103,15 +97,6 @@ enum ElsepageFont {
     static let studyMeta = Font.system(.caption, design: .default, weight: .regular).monospacedDigit()
     /// 苹方 Medium 15pt — buttons, tabs, settings rows.
     static let studyControl = Font.system(.subheadline, design: .default, weight: .medium)
-}
-
-/// CJK mobile optical spacing & leading constants (W3C CLREQ ~1.6x line height,
-/// zero positive tracking on multi-line body text, generous card margins).
-enum ElsepageCJK {
-    static let leadLineSpacing: CGFloat = 7
-    static let bodyLineSpacing: CGFloat = 6
-    static let cardPadding: CGFloat = 18
-    static let cardSpacing: CGFloat = 14
 }
 
 enum ElsepageSpacing {
@@ -198,6 +183,21 @@ enum ElsepageMotion {
 
     static func standard(reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : standard
+    }
+
+    /// One-off key-moment animation (reading finished / reflection saved /
+    /// view formed / memory updated / achievement / citation jump). Under
+    /// Reduce Motion it is suppressed entirely.
+    static func moment(_ reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .snappy(duration: 0.3)
+    }
+}
+
+extension AnyTransition {
+    /// The matching quiet transition for `ElsepageMotion.moment`; under
+    /// Reduce Motion the swap is instant.
+    static func moment(_ reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .identity : .opacity
     }
 }
 

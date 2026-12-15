@@ -71,6 +71,23 @@ final class TextMeasureCache {
 /// Caches markdown structure separately from the current font and color pass.
 /// Dynamic Type changes therefore reuse parsing work while rebuilding only the
 /// cheap attributed-string styling layer.
+/// Warm Private Study ink resolved dynamically so selectable text matches the
+/// palette instead of system label black/white.
+enum SelectableInk {
+    static func color(_ pair: ElsepagePalette.ThemePair) -> UIColor {
+        UIColor { traits in
+            let resolved = pair.resolve(dark: traits.userInterfaceStyle == .dark)
+            return UIColor(red: resolved.red, green: resolved.green, blue: resolved.blue, alpha: 1)
+        }
+    }
+
+    static var primary: UIColor { color(ElsepagePalette.contentPrimary) }
+    static var secondary: UIColor { color(ElsepagePalette.contentSecondary) }
+    static var tertiary: UIColor { color(ElsepagePalette.contentTertiary) }
+    static var tint: UIColor { color(ElsepagePalette.interactive) }
+    static var softFill: UIColor { color(ElsepagePalette.surfaceSecondary) }
+}
+
 @MainActor
 final class RichTextBuilder {
     static let shared = RichTextBuilder(capacity: 200)
@@ -86,8 +103,8 @@ final class RichTextBuilder {
 
     init(capacity: Int) { self.capacity = max(1, capacity) }
 
-    func markdown(_ source: String, textStyle: UIFont.TextStyle, isSecondary: Bool, dynamicTypeKey: String) -> NSAttributedString {
-        let styleKey = "markdown|\(source)|\(textStyle.rawValue)|\(isSecondary)|\(dynamicTypeKey)"
+    func markdown(_ source: String, textStyle: UIFont.TextStyle, isSecondary: Bool, dynamicTypeKey: String, bodyLineSpacing: CGFloat = 0) -> NSAttributedString {
+        let styleKey = "markdown|\(source)|\(textStyle.rawValue)|\(isSecondary)|\(dynamicTypeKey)|\(bodyLineSpacing)"
         if let cached = styled[styleKey] {
             touch(styleKey, order: &styledOrder)
             Perf.shared.event("richText.cache.hit markdown")
@@ -107,8 +124,8 @@ final class RichTextBuilder {
             trim(&parsed, order: &parsedOrder)
             Perf.shared.event("richText.parse.miss")
         }
-        let color: UIColor = isSecondary ? .secondaryLabel : .label
-        let result = makeSelectableMarkdown(structure, textStyle: textStyle, color: color)
+        let color: UIColor = isSecondary ? SelectableInk.secondary : SelectableInk.primary
+        let result = makeSelectableMarkdown(structure, textStyle: textStyle, color: color, bodyLineSpacing: bodyLineSpacing)
         styled[styleKey] = result
         touch(styleKey, order: &styledOrder)
         trim(&styled, order: &styledOrder)
@@ -116,18 +133,40 @@ final class RichTextBuilder {
         return result
     }
 
-    func plain(_ source: String, textStyle: UIFont.TextStyle, isSecondary: Bool, dynamicTypeKey: String) -> NSAttributedString {
-        let key = "plain|\(source)|\(textStyle.rawValue)|\(isSecondary)|\(dynamicTypeKey)"
+    func plain(
+        _ source: String,
+        textStyle: UIFont.TextStyle,
+        isSecondary: Bool,
+        dynamicTypeKey: String,
+        fontName: String? = nil,
+        fontSize: CGFloat? = nil,
+        lineSpacing: CGFloat = 0
+    ) -> NSAttributedString {
+        let key = "plain|\(source)|\(textStyle.rawValue)|\(isSecondary)|\(dynamicTypeKey)|\(fontName ?? "system")|\(fontSize ?? 0)|\(lineSpacing)"
         if let cached = styled[key] {
             touch(key, order: &styledOrder)
             Perf.shared.event("richText.cache.hit plain")
             return cached
         }
-        let color: UIColor = isSecondary ? .secondaryLabel : .label
-        let result = NSAttributedString(string: source, attributes: [
-            .font: UIFont.preferredFont(forTextStyle: textStyle),
+        let color: UIColor = isSecondary ? SelectableInk.secondary : SelectableInk.primary
+        let font: UIFont
+        if let fontName,
+           let fontSize,
+           let custom = UIFont(name: fontName, size: fontSize) {
+            font = UIFontMetrics(forTextStyle: textStyle).scaledFont(for: custom)
+        } else {
+            font = UIFont.preferredFont(forTextStyle: textStyle)
+        }
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
             .foregroundColor: color,
-        ])
+        ]
+        if lineSpacing > 0 {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = lineSpacing
+            attributes[.paragraphStyle] = paragraph
+        }
+        let result = NSAttributedString(string: source, attributes: attributes)
         styled[key] = result
         touch(key, order: &styledOrder)
         trim(&styled, order: &styledOrder)
@@ -161,7 +200,7 @@ final class RichTextBuilder {
         if let descriptor = nameFont.fontDescriptor.withSymbolicTraits(.traitBold) {
             nameFont = UIFont(descriptor: descriptor, size: 0)
         }
-        let color: UIColor = isSecondary ? .secondaryLabel : .label
+        let color: UIColor = isSecondary ? SelectableInk.secondary : SelectableInk.primary
         result.append(NSAttributedString(
             string: "  \(authorship.name)：",
             attributes: [.font: nameFont, .foregroundColor: color]
@@ -244,6 +283,9 @@ struct MessageText: View {
     var isSecondary = false
     var authorship: MessageAuthorship?
     var linkHandler: ((URL) -> Bool)?
+    var fontName: String? = nil
+    var fontSize: CGFloat? = nil
+    var lineSpacing: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -251,9 +293,23 @@ struct MessageText: View {
         let attributed = Perf.shared.timed(.markdownRender) {
             switch content {
             case .plain(let source):
-                return RichTextBuilder.shared.plain(source, textStyle: textStyle, isSecondary: isSecondary, dynamicTypeKey: dynamicTypeKey)
+                return RichTextBuilder.shared.plain(
+                    source,
+                    textStyle: textStyle,
+                    isSecondary: isSecondary,
+                    dynamicTypeKey: dynamicTypeKey,
+                    fontName: fontName,
+                    fontSize: fontSize,
+                    lineSpacing: lineSpacing
+                )
             case .markdown(let source):
-                return RichTextBuilder.shared.markdown(source, textStyle: textStyle, isSecondary: isSecondary, dynamicTypeKey: dynamicTypeKey)
+                return RichTextBuilder.shared.markdown(
+                    source,
+                    textStyle: textStyle,
+                    isSecondary: isSecondary,
+                    dynamicTypeKey: dynamicTypeKey,
+                    bodyLineSpacing: lineSpacing
+                )
             }
         }
         let displayed = authorship.map {
@@ -344,6 +400,9 @@ struct SelectableTextBody: View {
     var textStyle: UIFont.TextStyle = .body
     var isSecondary = false
     var authorship: MessageAuthorship?
+    var fontName: String? = nil
+    var fontSize: CGFloat? = nil
+    var lineSpacing: CGFloat = 0
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -352,7 +411,10 @@ struct SelectableTextBody: View {
             content: .plain(content),
             textStyle: textStyle,
             isSecondary: isSecondary,
-            authorship: authorship
+            authorship: authorship,
+            fontName: fontName,
+            fontSize: fontSize,
+            lineSpacing: lineSpacing
         )
     }
 }
@@ -363,7 +425,8 @@ struct SelectableTextBody: View {
 func makeSelectableMarkdown(
     _ markdown: AttributedString,
     textStyle: UIFont.TextStyle,
-    color: UIColor
+    color: UIColor,
+    bodyLineSpacing: CGFloat = 0
 ) -> NSAttributedString {
     let base = UIFont.preferredFont(forTextStyle: textStyle)
     var blocks: [NSAttributedString] = []
@@ -373,7 +436,7 @@ func makeSelectableMarkdown(
 
     func flush() {
         guard current.length > 0 || currentIntent != nil else { return }
-        blocks.append(renderMarkdownBlock(current, intent: currentIntent, base: base, color: color))
+        blocks.append(renderMarkdownBlock(current, intent: currentIntent, base: base, color: color, bodyLineSpacing: bodyLineSpacing))
         current = NSMutableAttributedString()
     }
 
@@ -393,14 +456,14 @@ func makeSelectableMarkdown(
         let font = selectableFont(for: run.inlinePresentationIntent, base: style.font)
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: run.link == nil ? style.foregroundColor : UIColor.tintColor,
+            .foregroundColor: run.link == nil ? style.foregroundColor : SelectableInk.tint,
             .paragraphStyle: style.paragraphStyle,
         ]
         if let backgroundColor = style.backgroundColor {
             attributes[.backgroundColor] = backgroundColor
         }
         if run.inlinePresentationIntent?.contains(.code) == true {
-            attributes[.backgroundColor] = UIColor.secondarySystemBackground.withAlphaComponent(0.72)
+            attributes[.backgroundColor] = SelectableInk.softFill.withAlphaComponent(0.72)
         }
         if let link = run.link {
             attributes[.link] = link
@@ -442,9 +505,10 @@ private func renderMarkdownBlock(
     _ content: NSMutableAttributedString,
     intent: PresentationIntent?,
     base: UIFont,
-    color: UIColor
+    color: UIColor,
+    bodyLineSpacing: CGFloat = 0
 ) -> NSAttributedString {
-    let style = markdownBlockStyle(intent, base: base, color: color)
+    let style = markdownBlockStyle(intent, base: base, color: color, bodyLineSpacing: bodyLineSpacing)
     var text = content
     let components = intent?.components.map(\.kind) ?? []
 
@@ -475,7 +539,8 @@ private func markdownBlockIdentity(_ intent: PresentationIntent?) -> String {
 private func markdownBlockStyle(
     _ intent: PresentationIntent?,
     base: UIFont,
-    color: UIColor
+    color: UIColor,
+    bodyLineSpacing: CGFloat = 0
 ) -> MarkdownBlockStyle {
     let components = intent?.components.map(\.kind) ?? []
     var headerLevel: Int?
@@ -507,7 +572,7 @@ private func markdownBlockStyle(
 
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .natural
-    paragraph.lineSpacing = 4
+    paragraph.lineSpacing = bodyLineSpacing > 0 ? bodyLineSpacing : 4
     paragraph.paragraphSpacing = 10
     paragraph.paragraphSpacingBefore = 0
 
@@ -526,10 +591,10 @@ private func markdownBlockStyle(
         paragraph.paragraphSpacing = 12
         paragraph.firstLineHeadIndent = 10
         paragraph.headIndent = 10
-        background = UIColor.secondarySystemBackground.withAlphaComponent(0.72)
+        background = SelectableInk.softFill.withAlphaComponent(0.72)
     } else if isQuote {
         font = base
-        foreground = color.withAlphaComponent(0.82)
+        foreground = color
         paragraph.lineSpacing = 4
         paragraph.paragraphSpacing = 9
         paragraph.firstLineHeadIndent = 0
@@ -570,7 +635,7 @@ private func markdownBlockPrefix(
                 string: "▎ ",
                 attributes: [
                     .font: font,
-                    .foregroundColor: UIColor.tintColor,
+                    .foregroundColor: SelectableInk.tint,
                     .paragraphStyle: paragraphStyle,
                 ]
             )
@@ -599,9 +664,6 @@ private func markdownHeaderFont(level: Int) -> UIFont {
     default: textStyle = .subheadline
     }
     var font = UIFont.preferredFont(forTextStyle: textStyle)
-    if let serif = font.fontDescriptor.withDesign(.serif) {
-        font = UIFont(descriptor: serif, size: 0)
-    }
     if let descriptor = font.fontDescriptor.withSymbolicTraits(.traitBold) {
         font = UIFont(descriptor: descriptor, size: 0)
     }

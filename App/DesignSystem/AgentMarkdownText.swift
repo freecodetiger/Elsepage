@@ -29,13 +29,15 @@ struct AgentMarkdownText: View {
     var isSecondary = false
     var authorship: MessageAuthorship?
     var citationStyle: AgentCitationStyle = .label
+    var lineSpacing: CGFloat = 0
     var body: some View {
         MessageText(
             content: .markdown(linkedContent),
             textStyle: textStyle,
             isSecondary: isSecondary,
             authorship: authorship,
-            linkHandler: handleURL
+            linkHandler: handleURL,
+            lineSpacing: lineSpacing
         )
     }
 
