@@ -232,50 +232,52 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         // MARK: - Lighting & Atmosphere
 
         private func applyAtmosphere(in arView: ARView, dark: Bool) {
+            // Deep mahogany backdrop matching the cabinet timber seamlessly
             arView.environment.background = .color(
                 dark
-                    ? UIColor(red: 0.11, green: 0.08, blue: 0.06, alpha: 1)
-                    : UIColor(red: 0.72, green: 0.60, blue: 0.45, alpha: 1)
+                    ? UIColor(red: 0.08, green: 0.04, blue: 0.03, alpha: 1)
+                    : UIColor(red: 0.13, green: 0.06, blue: 0.04, alpha: 1)
             )
 
             if dark {
-                // Evening Walnut Private Study: luminous warm amber reading-lamp atmosphere
-                sunLightEntity.light.color = UIColor(red: 1.0, green: 0.85, blue: 0.64, alpha: 1)
-                sunLightEntity.light.intensity = 2800
+                // Evening 2600K Warm Reading Lamp on Smoked Oxblood Mahogany
+                sunLightEntity.light.color = UIColor(red: 1.0, green: 0.84, blue: 0.62, alpha: 1)
+                sunLightEntity.light.intensity = 1800
                 sunLightEntity.orientation = simd_quatf(angle: -.pi * 0.17, axis: [1, 0, 0])
-                    * simd_quatf(angle: -.pi * 0.16, axis: [0, 1, 0])
+                    * simd_quatf(angle: -.pi * 0.14, axis: [0, 1, 0])
 
-                fillLightEntity.light.color = UIColor(red: 0.96, green: 0.88, blue: 0.78, alpha: 1)
-                fillLightEntity.light.intensity = 520
+                fillLightEntity.light.color = UIColor(red: 0.96, green: 0.86, blue: 0.74, alpha: 1)
+                fillLightEntity.light.intensity = 340
                 fillLightEntity.orientation = simd_quatf(angle: .pi * 0.06, axis: [1, 0, 0])
-                    * simd_quatf(angle: .pi * 0.18, axis: [0, 1, 0])
+                    * simd_quatf(angle: .pi * 0.16, axis: [0, 1, 0])
 
                 lampSpotEntity.light.color = UIColor(red: 1.0, green: 0.82, blue: 0.56, alpha: 1)
-                lampSpotEntity.light.intensity = 3800
-                lampSpotEntity.light.innerAngleInDegrees = 26
-                lampSpotEntity.light.outerAngleInDegrees = 62
-                lampSpotEntity.light.attenuationRadius = 2.6
-                lampSpotEntity.orientation = simd_quatf(angle: -.pi * 0.18, axis: [1, 0, 0])
-                    * simd_quatf(angle: -.pi * 0.12, axis: [0, 1, 0])
-            } else {
-                // Afternoon Warm Oak Study: sweeping sunlit window ray + airy bright bounce
-                sunLightEntity.light.color = UIColor(red: 1.0, green: 0.96, blue: 0.88, alpha: 1)
-                sunLightEntity.light.intensity = 4800
-                sunLightEntity.orientation = simd_quatf(angle: -.pi * 0.12, axis: [1, 0, 0])
-                    * simd_quatf(angle: .pi * 0.19, axis: [0, 1, 0])
-
-                fillLightEntity.light.color = UIColor(red: 0.99, green: 0.96, blue: 0.91, alpha: 1)
-                fillLightEntity.light.intensity = 980
-                fillLightEntity.orientation = simd_quatf(angle: .pi * 0.05, axis: [1, 0, 0])
-                    * simd_quatf(angle: -.pi * 0.18, axis: [0, 1, 0])
-
-                lampSpotEntity.light.color = UIColor(red: 1.0, green: 0.94, blue: 0.83, alpha: 1)
-                lampSpotEntity.light.intensity = 3400
+                lampSpotEntity.light.intensity = 2200
                 lampSpotEntity.light.innerAngleInDegrees = 30
                 lampSpotEntity.light.outerAngleInDegrees = 68
+                lampSpotEntity.light.attenuationRadius = 2.8
+                lampSpotEntity.orientation = simd_quatf(angle: -.pi * 0.16, axis: [1, 0, 0])
+                    * simd_quatf(angle: -.pi * 0.10, axis: [0, 1, 0])
+            } else {
+                // Classic Private Study 2800K Warm Library Lighting on Open-Pore Matte Mahogany
+                // Restrained specular avoids any plastic sheen while lighting archival spines vividly
+                sunLightEntity.light.color = UIColor(red: 1.0, green: 0.92, blue: 0.80, alpha: 1)
+                sunLightEntity.light.intensity = 2500
+                sunLightEntity.orientation = simd_quatf(angle: -.pi * 0.15, axis: [1, 0, 0])
+                    * simd_quatf(angle: .pi * 0.16, axis: [0, 1, 0])
+
+                fillLightEntity.light.color = UIColor(red: 0.98, green: 0.92, blue: 0.84, alpha: 1)
+                fillLightEntity.light.intensity = 580
+                fillLightEntity.orientation = simd_quatf(angle: .pi * 0.05, axis: [1, 0, 0])
+                    * simd_quatf(angle: -.pi * 0.16, axis: [0, 1, 0])
+
+                lampSpotEntity.light.color = UIColor(red: 1.0, green: 0.90, blue: 0.75, alpha: 1)
+                lampSpotEntity.light.intensity = 1500
+                lampSpotEntity.light.innerAngleInDegrees = 36
+                lampSpotEntity.light.outerAngleInDegrees = 74
                 lampSpotEntity.light.attenuationRadius = 3.2
                 lampSpotEntity.orientation = simd_quatf(angle: -.pi * 0.14, axis: [1, 0, 0])
-                    * simd_quatf(angle: .pi * 0.22, axis: [0, 1, 0])
+                    * simd_quatf(angle: .pi * 0.14, axis: [0, 1, 0])
             }
 
             iblLoadTask?.cancel()
@@ -284,7 +286,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 if let env = await BookcasePBRTextures.studyIBL(dark: dark) {
                     guard !Task.isCancelled else { return }
                     arView.environment.lighting.resource = env
-                    arView.environment.lighting.intensityExponent = dark ? 1.05 : 1.45
+                    arView.environment.lighting.intensityExponent = dark ? 0.55 : 0.78
                 }
             }
         }
@@ -375,14 +377,14 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             crown.position = SIMD3(0, -topCrownHeight / 2, plankFrontZ - cabinetDepth / 2)
             bookcaseEntity.addChild(crown)
 
-            // 2. Left & Right Per-Tier Vertical-Grain Side Stile Segments (zero UV stretching!)
+            // 2. Left & Right Seamless Vertical-Grain Mahogany Side Stiles (zero horizontal seam lines!)
             let stileSegMesh = MeshResource.generateBox(
-                size: [sideStileWidth, tierStep + 0.001, cabinetDepth + 0.004],
-                cornerRadius: 0.0008
+                size: [sideStileWidth, tierStep + 0.0004, cabinetDepth + 0.004],
+                cornerRadius: 0
             )
             let stileCapMesh = MeshResource.generateBox(
-                size: [sideStileWidth, topCrownHeight + 0.001, cabinetDepth + 0.004],
-                cornerRadius: 0.0008
+                size: [sideStileWidth, topCrownHeight + 0.0004, cabinetDepth + 0.004],
+                cornerRadius: 0
             )
             for sideSign: Float in [-1, 1] {
                 let x = sideSign * (innerWidthMeters / 2 + sideStileWidth / 2)

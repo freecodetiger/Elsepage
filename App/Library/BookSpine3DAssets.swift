@@ -17,15 +17,16 @@ enum BookBindingArchetype: Int, CaseIterable {
     case warmSandPaper      // Soft warm sand/oatmeal paper paperback
 
     static func archetype(for book: Book) -> BookBindingArchetype {
-        // Weighted deterministic distribution (~55% light airy paper spines, ~45% rich cloth)
+        // Weighted deterministic distribution (~68% luminous ivory/linen/sand/sage archival
+        // editions that pop vividly against deep mahogany + ~32% muted heritage cloth)
         let bucket = Int(book.id.rawValue.uuid.3) % 10
         switch bucket {
-        case 0, 1, 2: return .ivoryArchival
-        case 3, 4:    return .linenObi
-        case 5, 6:    return .clothRaisedBands
-        case 7:       return .twoToneEditorial
-        case 8:       return .classicHardcover
-        default:      return .warmSandPaper
+        case 0, 1, 2, 3: return .ivoryArchival
+        case 4, 5:       return .linenObi
+        case 6:          return .warmSandPaper
+        case 7:          return .twoToneEditorial
+        case 8:          return .clothRaisedBands
+        default:         return .classicHardcover
         }
     }
 }
@@ -83,7 +84,8 @@ enum BookSpine3DAssets {
             if let microNormal = isCloth ? BookcasePBRTextures.clothNormalTexture() : BookcasePBRTextures.paperNormalTexture() {
                 spineMat.normal = .init(texture: .init(microNormal))
             }
-            spineMat.roughness = .init(floatLiteral: isCloth ? 0.84 : 0.90)
+            spineMat.roughness = .init(floatLiteral: isCloth ? 0.88 : 0.94)
+            spineMat.specular = .init(floatLiteral: 0.14)
             spineMat.metallic = .init(floatLiteral: 0.0)
 
             let spineEntity = ModelEntity(mesh: spineMesh, materials: [spineMat])
@@ -348,9 +350,9 @@ enum BookSpine3DAssets {
             UIColor(red: 0.84, green: 0.81, blue: 0.75, alpha: 1), // Warm stone parchment
         ]
         let sageStoneSwatches: [UIColor] = [
-            UIColor(red: 0.67, green: 0.72, blue: 0.65, alpha: 1), // Muted celadon sage
-            UIColor(red: 0.86, green: 0.82, blue: 0.75, alpha: 1), // Warm oatmeal
-            UIColor(red: 0.76, green: 0.78, blue: 0.79, alpha: 1), // Soft mist grey-blue
+            UIColor(red: 0.52, green: 0.59, blue: 0.51, alpha: 1), // Muted celadon sage (matching reference)
+            UIColor(red: 0.78, green: 0.65, blue: 0.45, alpha: 1), // Warm ochre linen
+            UIColor(red: 0.83, green: 0.79, blue: 0.72, alpha: 1), // Warm oatmeal cloth
         ]
 
         let sumiInk = UIColor(red: 0.14, green: 0.135, blue: 0.125, alpha: 0.92)
