@@ -438,8 +438,8 @@ struct Bookcase3DSceneView: UIViewRepresentable {
 
             // 3. Per-tier Recessed Wood Cavity + Soft-Beveled Plank + 0pt Tightly Packed 3D Books
             let backboardMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, height: compartmentHeight + 0.004)
-            let innerSideWallMesh = MeshResource.generatePlane(width: cabinetDepth, height: compartmentHeight + 0.004)
-            let shelfFloorMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, depth: cabinetDepth - 0.0025)
+            let innerSideWallMesh = MeshResource.generatePlane(width: cabinetDepth + 0.002, height: compartmentHeight + 0.004)
+            let shelfFloorMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, depth: cabinetDepth - 0.0020)
             let plankSize = SIMD3<Float>(innerWidthMeters + 0.004, plankThickness, cabinetDepth)
             let plankMesh = makeBeveledFrontPlankMesh(size: plankSize, tileMeters: tileM, bevel: 0.0020)
                 ?? makeMetricUVBoxMesh(size: plankSize, tileMeters: tileM)
@@ -457,16 +457,17 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 backboard.position = SIMD3(0, midY, backZ + 0.002)
                 bookcaseEntity.addChild(backboard)
 
-                // Dedicated recessed left & right inner side wall liners with baked front-to-back
-                // depth shadow & specular=0 — completely eliminates bright grey Fresnel glare!
+                // Dedicated recessed left & right inner side wall liners (UnlitMaterial with calibrated
+                // warm mahogany + baked depth AO) extending right up to the front stile chamfer —
+                // 100% immune to grazing-angle Fresnel milky grey washout!
                 let leftInnerWall = ModelEntity(mesh: innerSideWallMesh, materials: [wood.innerSideWallLeft])
                 leftInnerWall.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
-                leftInnerWall.position = SIMD3(-innerWidthMeters / 2 + 0.0005, midY, plankFrontZ - cabinetDepth / 2)
+                leftInnerWall.position = SIMD3(-innerWidthMeters / 2 + 0.0005, midY, plankFrontZ - cabinetDepth / 2 + 0.001)
                 bookcaseEntity.addChild(leftInnerWall)
 
                 let rightInnerWall = ModelEntity(mesh: innerSideWallMesh, materials: [wood.innerSideWallRight])
                 rightInnerWall.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 1, 0])
-                rightInnerWall.position = SIMD3(innerWidthMeters / 2 - 0.0005, midY, plankFrontZ - cabinetDepth / 2)
+                rightInnerWall.position = SIMD3(innerWidthMeters / 2 - 0.0005, midY, plankFrontZ - cabinetDepth / 2 + 0.001)
                 bookcaseEntity.addChild(rightInnerWall)
 
                 // Solid mahogany plank core + depth-shaded shelf floor top + deeply shadowed underside

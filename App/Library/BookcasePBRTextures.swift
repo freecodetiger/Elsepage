@@ -13,12 +13,12 @@ enum BookcasePBRTextures {
 
     struct WoodMaterialSet {
         let plankFront: PhysicallyBasedMaterial
-        let shelfFloor: PhysicallyBasedMaterial
-        let plankUnderside: PhysicallyBasedMaterial
+        let shelfFloor: UnlitMaterial
+        let plankUnderside: UnlitMaterial
         let backboard: PhysicallyBasedMaterial
         let sideStileFront: PhysicallyBasedMaterial
-        let innerSideWallLeft: PhysicallyBasedMaterial
-        let innerSideWallRight: PhysicallyBasedMaterial
+        let innerSideWallLeft: UnlitMaterial
+        let innerSideWallRight: UnlitMaterial
     }
 
     private static var lightWoodSet: WoodMaterialSet?
@@ -130,13 +130,35 @@ enum BookcasePBRTextures {
             dark: dark,
             shadingMode: .shelfFloor
         )
+        let plankUndersideTex = makeMetricTiledWoodTexture(
+            source: hAlbedoImg,
+            pixelWidth: 1024,
+            pixelHeight: 540,
+            physicalWidth: 0.366,
+            physicalHeight: 0.192,
+            dark: dark,
+            shadingMode: .plankUnderside
+        )
 
         let fallbackTint = dark
             ? UIColor(red: 0.18, green: 0.08, blue: 0.06, alpha: 1)
             : UIColor(red: 0.28, green: 0.13, blue: 0.09, alpha: 1)
         let modeTint = dark ? UIColor(white: 0.72, alpha: 1) : .white
 
-        // 1. Horizontal Plank Front Edge & Top Crown
+        // Calibrated warm 2800K mahogany multipliers for grazing-angle interior surfaces.
+        // Using `UnlitMaterial(applyPostProcessToneMap: true)` with baked depth shading
+        // completely eliminates RealityKit's Schlick-Fresnel (~82° grazing) milky grey haze!
+        let floorWarmTint = dark
+            ? UIColor(red: 0.62, green: 0.54, blue: 0.46, alpha: 1)
+            : UIColor(red: 0.90, green: 0.82, blue: 0.74, alpha: 1)
+        let innerWallWarmTint = dark
+            ? UIColor(red: 0.58, green: 0.50, blue: 0.43, alpha: 1)
+            : UIColor(red: 0.86, green: 0.78, blue: 0.70, alpha: 1)
+        let undersideWarmTint = dark
+            ? UIColor(red: 0.48, green: 0.40, blue: 0.34, alpha: 1)
+            : UIColor(red: 0.72, green: 0.62, blue: 0.54, alpha: 1)
+
+        // 1. Horizontal Plank Front Edge & Top Crown (faces camera at ~0°, zero Fresnel haze)
         var plankFront = PhysicallyBasedMaterial()
         plankFront.baseColor = hAlbedoTex.map { .init(tint: modeTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
         if let hNormalTex { plankFront.normal = .init(texture: .init(hNormalTex)) }
@@ -144,23 +166,15 @@ enum BookcasePBRTextures {
         plankFront.metallic = .init(floatLiteral: 0.0)
         plankFront.specular = .init(floatLiteral: 0.03)
 
-        // 2. Horizontal Shelf Floor Top (front-to-back recessed depth shading, zero Fresnel glare)
-        var shelfFloor = PhysicallyBasedMaterial()
-        shelfFloor.baseColor = (shelfFloorTex ?? hAlbedoTex).map { .init(tint: modeTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
-        if let hNormalTex { shelfFloor.normal = .init(texture: .init(hNormalTex)) }
-        shelfFloor.roughness = .init(floatLiteral: 0.92)
-        shelfFloor.metallic = .init(floatLiteral: 0.0)
-        shelfFloor.specular = .init(floatLiteral: 0.015)
+        // 2. Horizontal Shelf Floor Top (grazing-angle immune warm mahogany + baked recess shadow)
+        var shelfFloor = UnlitMaterial(applyPostProcessToneMap: true)
+        shelfFloor.color = (shelfFloorTex ?? hAlbedoTex).map { .init(tint: floorWarmTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
 
-        // 3. Plank Underside (deep recessed shadow — eliminates bright grey ceiling reflection!)
-        var plankUnderside = PhysicallyBasedMaterial()
-        let underTint = dark ? UIColor(white: 0.28, alpha: 1) : UIColor(white: 0.36, alpha: 1)
-        plankUnderside.baseColor = hAlbedoTex.map { .init(tint: underTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
-        plankUnderside.roughness = .init(floatLiteral: 0.96)
-        plankUnderside.metallic = .init(floatLiteral: 0.0)
-        plankUnderside.specular = .init(floatLiteral: 0.0)
+        // 3. Plank Underside (deep recessed warm espresso-mahogany, zero grey veil)
+        var plankUnderside = UnlitMaterial(applyPostProcessToneMap: true)
+        plankUnderside.color = (plankUndersideTex ?? hAlbedoTex).map { .init(tint: undersideWarmTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
 
-        // 4. Recessed Vertical Backboard (1:1 real mahogany vertical grain + soft cavity AO)
+        // 4. Recessed Vertical Backboard (faces camera at ~0°, 1:1 real mahogany + soft cavity AO)
         var backboard = PhysicallyBasedMaterial()
         backboard.baseColor = (backboardTex ?? vAlbedoTex).map { .init(tint: modeTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
         if let vNormalTex { backboard.normal = .init(texture: .init(vNormalTex)) }
@@ -168,7 +182,7 @@ enum BookcasePBRTextures {
         backboard.metallic = .init(floatLiteral: 0.0)
         backboard.specular = .init(floatLiteral: 0.02)
 
-        // 5. Outer Continuous Vertical Side Stiles (Front 16mm face)
+        // 5. Outer Continuous Vertical Side Stiles (Front 16mm face + chamfer)
         var sideStileFront = PhysicallyBasedMaterial()
         sideStileFront.baseColor = vAlbedoTex.map { .init(tint: modeTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
         if let vNormalTex { sideStileFront.normal = .init(texture: .init(vNormalTex)) }
@@ -176,20 +190,12 @@ enum BookcasePBRTextures {
         sideStileFront.metallic = .init(floatLiteral: 0.0)
         sideStileFront.specular = .init(floatLiteral: 0.03)
 
-        // 6. Recessed Inner Side Walls (zero grazing Fresnel glare + front-to-back corner shadow!)
-        var innerSideWallLeft = PhysicallyBasedMaterial()
-        innerSideWallLeft.baseColor = (innerWallLeftTex ?? vAlbedoTex).map { .init(tint: modeTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
-        if let vNormalTex { innerSideWallLeft.normal = .init(texture: .init(vNormalTex)) }
-        innerSideWallLeft.roughness = .init(floatLiteral: 0.96)
-        innerSideWallLeft.metallic = .init(floatLiteral: 0.0)
-        innerSideWallLeft.specular = .init(floatLiteral: 0.0)
+        // 6. Recessed Inner Side Walls (grazing-angle immune warm mahogany + seamless front-to-back shadow)
+        var innerSideWallLeft = UnlitMaterial(applyPostProcessToneMap: true)
+        innerSideWallLeft.color = (innerWallLeftTex ?? vAlbedoTex).map { .init(tint: innerWallWarmTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
 
-        var innerSideWallRight = PhysicallyBasedMaterial()
-        innerSideWallRight.baseColor = (innerWallRightTex ?? vAlbedoTex).map { .init(tint: modeTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
-        if let vNormalTex { innerSideWallRight.normal = .init(texture: .init(vNormalTex)) }
-        innerSideWallRight.roughness = .init(floatLiteral: 0.96)
-        innerSideWallRight.metallic = .init(floatLiteral: 0.0)
-        innerSideWallRight.specular = .init(floatLiteral: 0.0)
+        var innerSideWallRight = UnlitMaterial(applyPostProcessToneMap: true)
+        innerSideWallRight.color = (innerWallRightTex ?? vAlbedoTex).map { .init(tint: innerWallWarmTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
 
         let set = WoodMaterialSet(
             plankFront: plankFront,
@@ -287,6 +293,7 @@ enum BookcasePBRTextures {
         case innerSideWallLeft
         case innerSideWallRight
         case shelfFloor
+        case plankUnderside
     }
 
     /// Tiles the real photographed mahogany scan at exact `woodTileMeters` physical scale
@@ -354,15 +361,15 @@ enum BookcasePBRTextures {
                 )
 
             case .innerSideWallLeft:
-                // Left inner wall (+90° Y): x=0 starts nearly seamless (0.04) with the front stile,
-                // smoothly deepening into the back mahogany corner (0.64) — zero harsh seam line!
+                // Left inner wall (+90° Y): x=0 meets front chamfer seamlessly (0.14),
+                // smoothly deepening into the warm mahogany back corner (0.68).
                 drawGradient(
                     cg, rect: rect,
                     start: CGPoint(x: 0, y: 0), end: CGPoint(x: size.width, y: 0),
                     colors: [
-                        shadowBase.withAlphaComponent(0.04).cgColor,
-                        shadowBase.withAlphaComponent(0.32).cgColor,
-                        shadowBase.withAlphaComponent(0.64).cgColor,
+                        shadowBase.withAlphaComponent(0.14).cgColor,
+                        shadowBase.withAlphaComponent(0.42).cgColor,
+                        shadowBase.withAlphaComponent(0.68).cgColor,
                     ],
                     locations: [0.0, 0.48, 1.0]
                 )
@@ -370,22 +377,22 @@ enum BookcasePBRTextures {
                     cg, rect: rect,
                     start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: size.height),
                     colors: [
-                        shadowBase.withAlphaComponent(0.54).cgColor,
+                        shadowBase.withAlphaComponent(0.58).cgColor,
                         UIColor.clear.cgColor,
-                        shadowBase.withAlphaComponent(0.24).cgColor,
+                        shadowBase.withAlphaComponent(0.28).cgColor,
                     ],
                     locations: [0.0, 0.34, 1.0]
                 )
 
             case .innerSideWallRight:
-                // Right inner wall (-90° Y): x=0 is back corner (0.64), x=width blends seamlessly (0.04) with front stile
+                // Right inner wall (-90° Y): x=0 is back corner (0.68), x=width meets front chamfer (0.14)
                 drawGradient(
                     cg, rect: rect,
                     start: CGPoint(x: 0, y: 0), end: CGPoint(x: size.width, y: 0),
                     colors: [
-                        shadowBase.withAlphaComponent(0.64).cgColor,
-                        shadowBase.withAlphaComponent(0.32).cgColor,
-                        shadowBase.withAlphaComponent(0.04).cgColor,
+                        shadowBase.withAlphaComponent(0.68).cgColor,
+                        shadowBase.withAlphaComponent(0.42).cgColor,
+                        shadowBase.withAlphaComponent(0.14).cgColor,
                     ],
                     locations: [0.0, 0.52, 1.0]
                 )
@@ -393,33 +400,58 @@ enum BookcasePBRTextures {
                     cg, rect: rect,
                     start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: size.height),
                     colors: [
-                        shadowBase.withAlphaComponent(0.54).cgColor,
+                        shadowBase.withAlphaComponent(0.58).cgColor,
                         UIColor.clear.cgColor,
-                        shadowBase.withAlphaComponent(0.24).cgColor,
+                        shadowBase.withAlphaComponent(0.28).cgColor,
                     ],
                     locations: [0.0, 0.34, 1.0]
                 )
 
             case .shelfFloor:
-                // Horizontal wooden shelf floor: darker toward back wall (y=0), seamless warm lip (y=height)
+                // Horizontal wooden shelf floor: rich shadow toward back wall (y=0), warm mahogany at front lip (y=height)
                 drawGradient(
                     cg, rect: rect,
                     start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: size.height),
                     colors: [
-                        shadowBase.withAlphaComponent(0.60).cgColor,
-                        shadowBase.withAlphaComponent(0.28).cgColor,
-                        shadowBase.withAlphaComponent(0.03).cgColor,
+                        shadowBase.withAlphaComponent(0.64).cgColor,
+                        shadowBase.withAlphaComponent(0.32).cgColor,
+                        shadowBase.withAlphaComponent(0.08).cgColor,
                     ],
-                    locations: [0.0, 0.56, 1.0]
+                    locations: [0.0, 0.54, 1.0]
                 )
                 drawGradient(
                     cg, rect: rect,
                     start: CGPoint(x: 0, y: 0), end: CGPoint(x: size.width, y: 0),
                     colors: [
-                        shadowBase.withAlphaComponent(0.28).cgColor,
+                        shadowBase.withAlphaComponent(0.32).cgColor,
                         UIColor.clear.cgColor,
                         UIColor.clear.cgColor,
-                        shadowBase.withAlphaComponent(0.28).cgColor,
+                        shadowBase.withAlphaComponent(0.32).cgColor,
+                    ],
+                    locations: [0.0, 0.09, 0.91, 1.0]
+                )
+
+            case .plankUnderside:
+                // Plank underside (rotated 180° X: y=0 is front lip, y=height is back wall):
+                // deep warm recessed mahogany shadow with zero grey washout.
+                drawGradient(
+                    cg, rect: rect,
+                    start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: size.height),
+                    colors: [
+                        shadowBase.withAlphaComponent(0.34).cgColor,
+                        shadowBase.withAlphaComponent(0.58).cgColor,
+                        shadowBase.withAlphaComponent(0.76).cgColor,
+                    ],
+                    locations: [0.0, 0.45, 1.0]
+                )
+                drawGradient(
+                    cg, rect: rect,
+                    start: CGPoint(x: 0, y: 0), end: CGPoint(x: size.width, y: 0),
+                    colors: [
+                        shadowBase.withAlphaComponent(0.30).cgColor,
+                        UIColor.clear.cgColor,
+                        UIColor.clear.cgColor,
+                        shadowBase.withAlphaComponent(0.30).cgColor,
                     ],
                     locations: [0.0, 0.08, 0.92, 1.0]
                 )
