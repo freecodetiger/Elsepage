@@ -27,12 +27,12 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             header
             ScrollView {
-                VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.xLarge) {
+                VStack(alignment: .leading, spacing: ElsepageSpacing.xxl) {
                     stepTitle
                     stepContent
                 }
-                .padding(.horizontal, ElsepageTheme.Spacing.page)
-                .padding(.top, ElsepageTheme.Spacing.large)
+                .padding(.horizontal, ElsepageSpacing.xl)
+                .padding(.top, ElsepageSpacing.xl)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -56,7 +56,7 @@ struct OnboardingView: View {
     // MARK: - Header: back + progress dots
 
     private var header: some View {
-        HStack(spacing: ElsepageTheme.Spacing.medium) {
+        HStack(spacing: ElsepageSpacing.lg) {
             if model.flow.canGoBack {
                 ElsepageFloatingGlassButton(systemName: "chevron.left", accessibilityLabel: "上一步") {
                     model.goBack()
@@ -70,12 +70,12 @@ struct OnboardingView: View {
             Spacer()
             Color.clear.frame(width: 44, height: 44)
         }
-        .padding(.horizontal, ElsepageTheme.Spacing.page)
-        .padding(.top, ElsepageTheme.Spacing.medium)
+        .padding(.horizontal, ElsepageSpacing.xl)
+        .padding(.top, ElsepageSpacing.lg)
     }
 
     private var progressDots: some View {
-        HStack(spacing: ElsepageTheme.Spacing.small) {
+        HStack(spacing: ElsepageSpacing.sm) {
             ForEach(OnboardingStep.allCases, id: \.rawValue) { step in
                 Capsule()
                     .fill(step == model.step ? Color.elsepageInteractive : Color.secondary.opacity(0.25))
@@ -149,9 +149,9 @@ struct OnboardingView: View {
     }
 
     private var importFeedback: some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.medium) {
+        VStack(alignment: .leading, spacing: ElsepageSpacing.lg) {
             if model.isImporting {
-                HStack(spacing: ElsepageTheme.Spacing.small) {
+                HStack(spacing: ElsepageSpacing.sm) {
                     ProgressView()
                     Text("正在导入…").font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -169,7 +169,7 @@ struct OnboardingView: View {
     }
 
     private var providerFields: some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.medium) {
+        VStack(alignment: .leading, spacing: ElsepageSpacing.lg) {
             Picker("服务商", selection: Binding(
                 get: { provider.selectedPreset },
                 set: { provider.selectPreset($0) }
@@ -219,7 +219,7 @@ struct OnboardingView: View {
     // MARK: - Bottom actions: primary + always-visible skip
 
     private var actions: some View {
-        VStack(spacing: ElsepageTheme.Spacing.medium) {
+        VStack(spacing: ElsepageSpacing.lg) {
             primaryButton
             Button(skipTitle, action: skipAction)
                 .buttonStyle(.plain)
@@ -228,16 +228,16 @@ struct OnboardingView: View {
                 .frame(minHeight: ElsepageSpacing.touchTarget)
                 .contentShape(Rectangle())
         }
-        .padding(.horizontal, ElsepageTheme.Spacing.page)
-        .padding(.top, ElsepageTheme.Spacing.small)
-        .padding(.bottom, ElsepageTheme.Spacing.large)
+        .padding(.horizontal, ElsepageSpacing.xl)
+        .padding(.top, ElsepageSpacing.sm)
+        .padding(.bottom, ElsepageSpacing.xl)
     }
 
     @ViewBuilder private var primaryButton: some View {
         Button {
             primaryAction()
         } label: {
-            HStack(spacing: ElsepageTheme.Spacing.small) {
+            HStack(spacing: ElsepageSpacing.sm) {
                 Text(primaryTitle)
                 if primaryInProgress { ProgressView() }
             }
@@ -320,7 +320,7 @@ struct OnboardingView: View {
     // MARK: - Helpers
 
     private func stepHeading(title: String, caption: String) -> some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.medium) {
+        VStack(alignment: .leading, spacing: ElsepageSpacing.lg) {
             Text(title)
                 .font(ElsepageFont.cjkPageTitle)
                 .lineSpacing(4)

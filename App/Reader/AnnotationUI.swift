@@ -451,7 +451,7 @@ struct TransientNoticePill: View {
                     .foregroundStyle(Color.elsepageInteractive)
             }
         }
-        .padding(.horizontal, ElsepageTheme.Spacing.medium)
+        .padding(.horizontal, ElsepageSpacing.lg)
         .padding(.vertical, 10)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(Capsule().strokeBorder(.primary.opacity(0.08)))
@@ -523,7 +523,7 @@ struct NoteEditorSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.small) {
+        VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
             HStack {
                 Text("笔记")
                     .font(.headline.weight(.medium))
@@ -613,7 +613,7 @@ struct NoteEditorSheet: View {
                     .accessibilityLabel("笔记内容")
             }
         }
-        .padding(ElsepageTheme.Spacing.medium)
+        .padding(ElsepageSpacing.lg)
         .presentationDetents([.height(340), .large])
         .presentationDragIndicator(.visible)
         .onAppear {

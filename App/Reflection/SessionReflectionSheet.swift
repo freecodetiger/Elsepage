@@ -2002,7 +2002,7 @@ private struct ReflectionComposer: View {
     @State private var clearedDraft: ReflectionTextDraft?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.small) {
+        VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
             if model.draft.polishedText != nil {
                 Picker("草稿版本", selection: Binding(
                     get: { model.draft.selectedVersion },
@@ -2015,7 +2015,7 @@ private struct ReflectionComposer: View {
             }
 
             if isVoiceInputActive {
-                HStack(spacing: ElsepageTheme.Spacing.small) {
+                HStack(spacing: ElsepageSpacing.sm) {
                     Circle().fill(Color.elsepageDanger).frame(width: 8, height: 8)
                     Text("正在聆听，你可以慢慢说完整")
                         .font(.footnote.weight(.medium))
@@ -2037,7 +2037,7 @@ private struct ReflectionComposer: View {
             )
             .frame(maxWidth: .infinity)
 
-            HStack(spacing: ElsepageTheme.Spacing.small) {
+            HStack(spacing: ElsepageSpacing.sm) {
                 VoiceReflectionControls(
                     editableText: Binding(
                         get: { model.draft.originalText },
@@ -2121,7 +2121,7 @@ private struct ReflectionComposer: View {
                 }
             }
         }
-        .padding(.vertical, ElsepageTheme.Spacing.small)
+        .padding(.vertical, ElsepageSpacing.sm)
         .animation(.snappy(duration: 0.25), value: isVoiceInputActive)
     }
 

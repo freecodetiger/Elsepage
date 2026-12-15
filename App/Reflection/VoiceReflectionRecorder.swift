@@ -201,7 +201,7 @@ struct VoiceReflectionControls: View {
     }
 
     var body: some View {
-        VStack(spacing: ElsepageTheme.Spacing.medium) {
+        VStack(spacing: ElsepageSpacing.lg) {
             if style == .fullDraft {
                 statusLine
             }
@@ -590,8 +590,8 @@ struct ReflectionAudioAttachment: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ElsepageTheme.Spacing.xSmall) {
-            HStack(spacing: ElsepageTheme.Spacing.small) {
+        VStack(alignment: .leading, spacing: ElsepageSpacing.xs) {
+            HStack(spacing: ElsepageSpacing.sm) {
                 Button {
                     model.togglePlayback()
                 } label: {
@@ -651,7 +651,7 @@ struct ReflectionAudioAttachment: View {
                 }
             }
 
-            HStack(spacing: ElsepageTheme.Spacing.xSmall) {
+            HStack(spacing: ElsepageSpacing.xs) {
                 Image(systemName: "waveform")
                 Text(Self.audioLabel(model.metadata))
             }

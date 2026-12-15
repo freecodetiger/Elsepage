@@ -35,6 +35,12 @@ enum ElsepageColor {
     static let warning = Color.elsepageWarning
     static let danger = Color.elsepageDanger
 
+    // Reader & Private Study facets
+    static let readerSepia = Color.elsepageReaderSepia
+    static let facetThought = Color.elsepageFacetThought
+    static let facetQuestion = Color.elsepageFacetQuestion
+    static let facetMemory = Color.elsepageFacetMemory
+
     // Component states
     static let pressedOverlay = Color.primary.opacity(0.06)
     static let disabledContent = Color.elsepageTextTertiary
@@ -67,6 +73,36 @@ enum ElsepageFont {
     static let serifBody = Font.system(.body, design: .default, weight: .regular)
     static let serifSubheadline = Font.system(.subheadline, design: .default, weight: .regular)
     static let mono = Font.system(.footnote, design: .monospaced)
+
+    // Private Study "letter & notebook" pairing (spec 11 §3.2):
+    // LXGW WenKai carries books and the user's own hand; PingFang Regular
+    // carries assistant notes, index entries and system chrome.
+    private static func wenKai(_ size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
+        .custom("LXGWWenKaiLite-Regular", size: size, relativeTo: style)
+    }
+
+    /// 霞鹜文楷 28pt · tracking 0.8 · lineSpacing 4 — page titles & onboarding hero.
+    static let studyPageTitle = wenKai(28, relativeTo: .title)
+    /// 霞鹜文楷 20pt · tracking 0.4 · lineSpacing 5 — book groups, detail titles.
+    static let studySectionTitle = wenKai(20, relativeTo: .title3)
+    /// 霞鹜文楷 15pt · tracking 0.2 · lineSpacing 4 — notebook book titles, citations.
+    static let studyBookTitle = wenKai(15, relativeTo: .subheadline)
+    /// 霞鹜文楷 16.5pt · lineSpacing 8 — user's own reflections (editor, journal, detail).
+    static let studyUserReflection = wenKai(16.5, relativeTo: .body)
+    /// 霞鹜文楷 15pt · lineSpacing 7 — original excerpts and highlights.
+    static let studyQuote = wenKai(15, relativeTo: .callout)
+    /// 霞鹜文楷 17pt · tracking 0.5 · lineSpacing 8 — quiet empty-state whispers.
+    static let studyEmptyWhisper = wenKai(17, relativeTo: .callout)
+    /// 霞鹜文楷 15pt · tracking 0.6 · lineSpacing 4 — Ex Libris plates.
+    static let studyExLibrisTitle = wenKai(15, relativeTo: .subheadline)
+    /// 苹方 Regular 16pt · lineSpacing 7 — "页外" annotations, reader help, memories.
+    static let studyAssistantBody = Font.system(.callout, design: .default, weight: .regular)
+    /// 苹方 Regular 16pt · lineSpacing 6 — My Mind index entries.
+    static let studyIndexTitle = Font.system(.callout, design: .default, weight: .regular)
+    /// 苹方 Regular 12pt monospaced digits — Swiss dates and silent counts.
+    static let studyMeta = Font.system(.caption, design: .default, weight: .regular).monospacedDigit()
+    /// 苹方 Medium 15pt — buttons, tabs, settings rows.
+    static let studyControl = Font.system(.subheadline, design: .default, weight: .medium)
 }
 
 /// CJK mobile optical spacing & leading constants (W3C CLREQ ~1.6x line height,

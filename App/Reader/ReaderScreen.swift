@@ -189,7 +189,7 @@ struct ReaderScreen: View {
     /// transition finishes. The EPUB remains free to prepare asynchronously;
     /// only this placeholder is replaced once the reader is ready.
     private var readerOpeningPlaceholder: some View {
-        VStack(spacing: ElsepageTheme.Spacing.large) {
+        VStack(spacing: ElsepageSpacing.xl) {
             ElsepageBookCover(
                 image: openingCover,
                 title: model.book.title,

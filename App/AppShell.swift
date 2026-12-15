@@ -34,6 +34,10 @@ struct AppShell: View {
     /// Continuous `[0, 1]` depth-of-field focus progress from `LibraryView`, used
     /// to fade the bottom split bar out smoothly without changing `safeAreaInset`.
     @State private var shelfFocusProgress: CGFloat = 0
+    /// Brief brightness buffer veil between the dark bookcase and warm paper tabs.
+    @State private var tabVeilOpacity: Double = 0
+    @State private var tabVeilIsShelf = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TabView(selection: $selection) {
@@ -75,6 +79,26 @@ struct AppShell: View {
             .tag(AppTab.myMind)
         }
         .tint(.elsepageInteractive)
+        .overlay {
+            if tabVeilOpacity > 0 {
+                (tabVeilIsShelf ? Color(red: 0.16, green: 0.08, blue: 0.05) : ElsepageColor.canvas)
+                    .opacity(tabVeilOpacity)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+        }
+        .onChange(of: selection) { old, new in
+            guard old != new, !reduceMotion else { return }
+            // Soft cross-fade brightness buffer (0.22s easeInOut): eases the
+            // jump between deep rosewood and warm cotton paper.
+            tabVeilIsShelf = new == .library
+            tabVeilOpacity = 0.55
+            DispatchQueue.main.async {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    tabVeilOpacity = 0
+                }
+            }
+        }
         // The system tab bar is a single capsule. The native split bar below
         // keeps a real UITabBar (system glass + selection lens) and puts the
         // compose button beside it, only on the shelf.
@@ -212,7 +236,10 @@ private struct NativeSplitTabBar: UIViewRepresentable {
 
         func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
             guard AppTab.all.indices.contains(item.tag) else { return }
-            parent.selection = AppTab.all[item.tag]
+            let tab = AppTab.all[item.tag]
+            guard tab != parent.selection else { return }
+            MainActor.assumeIsolated { Haptics.tabSwitched() }
+            parent.selection = tab
         }
     }
 }
@@ -488,6 +515,8 @@ private struct ElsepageMaterialTabBar: View {
     private func tabButton(_ tab: AppTab) -> some View {
         let isSelected = selection == tab
         return Button {
+            guard selection != tab else { return }
+            Haptics.tabSwitched()
             selection = tab
         } label: {
             Image(systemName: tab.symbol)
@@ -560,16 +589,16 @@ private enum AppTab: Hashable {
     var symbol: String {
         switch self {
         case .library: "books.vertical"
-        case .mind: "lightbulb"
-        case .myMind: "person.crop.circle"
+        case .mind: "book.pages"
+        case .myMind: "tray.full"
         }
     }
 
     var selectedSymbol: String {
         switch self {
         case .library: "books.vertical.fill"
-        case .mind: "lightbulb.fill"
-        case .myMind: "person.crop.circle.fill"
+        case .mind: "book.pages.fill"
+        case .myMind: "tray.full.fill"
         }
     }
 }

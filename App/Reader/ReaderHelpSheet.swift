@@ -29,7 +29,7 @@ struct ReaderHelpSheet: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: ElsepageTheme.Spacing.medium) {
+                    LazyVStack(alignment: .leading, spacing: ElsepageSpacing.lg) {
                         quoteCard
                         conversation
                         completedExtras
@@ -40,7 +40,7 @@ struct ReaderHelpSheet: View {
                             .frame(height: 1)
                             .id(Self.bottomAnchor)
                     }
-                    .padding(ElsepageTheme.Spacing.medium)
+                    .padding(ElsepageSpacing.lg)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 // Follow the new question as soon as it is sent, then follow
@@ -117,7 +117,7 @@ struct ReaderHelpSheet: View {
     }
 
     private var header: some View {
-        HStack(spacing: ElsepageTheme.Spacing.small) {
+        HStack(spacing: ElsepageSpacing.sm) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("问 AI")
                     .font(.headline.weight(.medium))
@@ -140,9 +140,9 @@ struct ReaderHelpSheet: View {
             .buttonStyle(.plain)
             .accessibilityLabel("关闭并丢弃这次问答")
         }
-        .padding(.leading, ElsepageTheme.Spacing.medium)
-        .padding(.trailing, ElsepageTheme.Spacing.small)
-        .padding(.vertical, ElsepageTheme.Spacing.small)
+        .padding(.leading, ElsepageSpacing.lg)
+        .padding(.trailing, ElsepageSpacing.sm)
+        .padding(.vertical, ElsepageSpacing.sm)
     }
 
     private var quoteCard: some View {
@@ -303,7 +303,7 @@ struct ReaderHelpSheet: View {
         let isSaving = model.isSavingNote
         let isSaved = model.isSaved
 
-        HStack(spacing: ElsepageTheme.Spacing.large) {
+        HStack(spacing: ElsepageSpacing.xl) {
             Button {
                 model.copyLatestAnswer()
             } label: {
@@ -411,9 +411,9 @@ struct ReaderHelpSheet: View {
                 }
             }
         }
-        .padding(.horizontal, ElsepageTheme.Spacing.medium)
-        .padding(.top, ElsepageTheme.Spacing.small)
-        .padding(.bottom, ElsepageTheme.Spacing.small)
+        .padding(.horizontal, ElsepageSpacing.lg)
+        .padding(.top, ElsepageSpacing.sm)
+        .padding(.bottom, ElsepageSpacing.sm)
         .background(.ultraThinMaterial)
     }
 

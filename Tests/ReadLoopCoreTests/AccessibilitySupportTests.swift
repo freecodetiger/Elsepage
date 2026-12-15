@@ -28,35 +28,60 @@ final class AccessibilitySupportTests: XCTestCase {
         XCTAssertEqual(blended.blue, 0.5, accuracy: 0.0001)
     }
 
-    /// Dark mode chrome stays strictly monochrome (native Apple dark without
-    /// blue/cyan/yellow accents). Light mode pairs warm-neutral Swiss surfaces
-    /// with a single low-saturation deep indigo brand/interactive accent.
-    func testDarkChromeTokensStayMonochromeAndLightBrandIsIndigo() {
+    /// Private Study palette invariants: warm cotton paper in light, low-saturation
+    /// night-reading charcoal in dark, and a pine-green accent in both schemes.
+    func testStudyPaletteWarmthAndPineAccentInvariants() {
+        let lightBackground = ElsepagePalette.background.resolve(dark: false)
+        XCTAssertGreaterThan(lightBackground.red, lightBackground.green, "Light canvas is warm cotton paper")
+        XCTAssertGreaterThan(lightBackground.green, lightBackground.blue, "Light canvas is warm cotton paper")
+
         for (tokenName, token) in [
             ("background", ElsepagePalette.background),
             ("surface", ElsepagePalette.surface),
             ("surfaceSecondary", ElsepagePalette.surfaceSecondary),
             ("border", ElsepagePalette.border),
-            ("contentPrimary", ElsepagePalette.contentPrimary),
-            ("contentSecondary", ElsepagePalette.contentSecondary),
-            ("contentTertiary", ElsepagePalette.contentTertiary),
-            ("brand", ElsepagePalette.brand),
-            ("interactive", ElsepagePalette.interactive),
-            ("accentSoft", ElsepagePalette.accentSoft),
-            ("onInteractive", ElsepagePalette.onInteractive),
         ] {
             let darkColor = token.resolve(dark: true)
-            XCTAssertEqual(darkColor.red, darkColor.green, accuracy: 0.0001, "\(tokenName) red/green (dark)")
-            XCTAssertEqual(darkColor.green, darkColor.blue, accuracy: 0.0001, "\(tokenName) green/blue (dark)")
+            XCTAssertGreaterThanOrEqual(darkColor.red, darkColor.green, "\(tokenName) dark stays warm")
+            XCTAssertGreaterThanOrEqual(darkColor.green, darkColor.blue, "\(tokenName) dark stays warm")
+            XCTAssertLessThan(darkColor.red - darkColor.blue, 0.04, "\(tokenName) dark stays low-saturation")
         }
 
-        let lightBrand = ElsepagePalette.brand.resolve(dark: false)
-        XCTAssertGreaterThan(lightBrand.blue, lightBrand.red, "Light brand should stay in the deep indigo family")
-        XCTAssertEqual(
-            ElsepagePalette.interactive.resolve(dark: false),
-            lightBrand,
-            "Light interactive token mirrors the brand indigo accent"
-        )
+        for dark in [false, true] {
+            for (tokenName, token) in [
+                ("brand", ElsepagePalette.brand),
+                ("interactive", ElsepagePalette.interactive),
+            ] {
+                let accent = token.resolve(dark: dark)
+                XCTAssertGreaterThan(accent.green, accent.red, "\(tokenName) is pine green (\(dark ? "dark" : "light"))")
+                XCTAssertGreaterThanOrEqual(accent.green, accent.blue, "\(tokenName) is pine green (\(dark ? "dark" : "light"))")
+            }
+        }
+
+        XCTAssertEqual(ElsepagePalette.interactive.light, ElsepagePalette.brand.light)
+        XCTAssertEqual(ElsepagePalette.interactive.dark, ElsepagePalette.brand.dark)
+    }
+
+    func testFacetTokensMeetBodyTextContrastOnEverySurface() {
+        for dark in [false, true] {
+            let scheme = dark ? "dark" : "light"
+            for (surfaceName, surface) in [
+                ("background", ElsepagePalette.background),
+                ("surface", ElsepagePalette.surface),
+            ] {
+                for (tokenName, token) in [
+                    ("facetThought", ElsepagePalette.facetThought),
+                    ("facetQuestion", ElsepagePalette.facetQuestion),
+                    ("facetMemory", ElsepagePalette.facetMemory),
+                ] {
+                    let ratio = WCAGContrast.ratio(token.resolve(dark: dark), surface.resolve(dark: dark))
+                    XCTAssertGreaterThanOrEqual(
+                        ratio, WCAGContrast.bodyTextMinimum,
+                        "\(tokenName) on \(surfaceName) (\(scheme)) is \(ratio)"
+                    )
+                }
+            }
+        }
     }
 
     func testInteractiveTextMeetsAAOnAccentSoftSurface() {

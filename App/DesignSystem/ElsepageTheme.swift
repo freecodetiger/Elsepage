@@ -3,47 +3,6 @@ import Foundation
 import SwiftUI
 
 enum ElsepageTheme {
-    enum Spacing {
-        static let xSmall: CGFloat = 6
-        static let small: CGFloat = 10
-        static let medium: CGFloat = 16
-        static let large: CGFloat = 20
-        static let xLarge: CGFloat = 28
-        static let page: CGFloat = 20
-        /// The 16pt content inset used by the native bookshelf, Thoughts and
-        /// My Mind screens. `page` stays for screens that have not been
-        /// converged yet.
-        static let pageInset: CGFloat = 16
-    }
-
-    enum Radius {
-        static let small: CGFloat = 12
-        static let large: CGFloat = 24
-    }
-
-    enum Typography {
-        static let emptyStateTitle = Font.system(.title2, design: .default, weight: .regular)
-        // Generated covers are 120pt wide; 22pt serif broke "Foundation" into
-        // "Foundati / on". 17pt keeps the placeholder readable without
-        // competing with the real title below the cover.
-        static let bookTitle = Font.system(.headline, design: .default, weight: .medium)
-        static let itemTitle = Font.subheadline.weight(.semibold)
-        static let metadata = Font.caption
-    }
-
-    enum MaterialToken {
-        static let control: Material = .thinMaterial
-    }
-
-    enum Shadow {
-        static let coverColor = Color.black.opacity(0.17)
-        static let coverRadius: CGFloat = 10
-        static let coverY: CGFloat = 6
-        static let floatingColor = Color.black.opacity(0.09)
-        static let floatingRadius: CGFloat = 18
-        static let floatingY: CGFloat = 8
-    }
-
     enum Motion {
         static let quick = Animation.easeInOut(duration: 0.18)
 
@@ -128,6 +87,18 @@ extension ShapeStyle where Self == Color {
 
     static var elsepageReaderSepia: Color {
         color(from: ElsepagePalette.readerSepia)
+    }
+
+    static var elsepageFacetThought: Color {
+        color(from: ElsepagePalette.facetThought)
+    }
+
+    static var elsepageFacetQuestion: Color {
+        color(from: ElsepagePalette.facetQuestion)
+    }
+
+    static var elsepageFacetMemory: Color {
+        color(from: ElsepagePalette.facetMemory)
     }
 
     private static func color(from pair: ElsepagePalette.ThemePair) -> Color {

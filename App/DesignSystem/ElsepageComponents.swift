@@ -106,10 +106,10 @@ enum ElsepageBookCoverMetrics {
     static let height: CGFloat = 150
     /// Covers are always 2:3, regardless of the artwork's own aspect.
     static let aspectRatio: CGFloat = 2 / 3
-    static let cornerRadius = ElsepageTheme.Radius.small
-    static let shadowColor = ElsepageTheme.Shadow.coverColor
-    static let shadowRadius = ElsepageTheme.Shadow.coverRadius
-    static let shadowY = ElsepageTheme.Shadow.coverY
+    static let cornerRadius = ElsepageRadius.card
+    static let shadowColor = ElsepageShadow.cover.color
+    static let shadowRadius = ElsepageShadow.cover.radius
+    static let shadowY = ElsepageShadow.cover.y
 
     /// Stable cross-launch deterministic seed derived from a book's UUID bytes
     /// (unlike `UUID.hashValue`, which randomizes per process launch).

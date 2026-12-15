@@ -8,13 +8,12 @@ repeated raw visual constants.
 
 - `ElsepageDesignTokens.swift` — semantic colors, type, spacing, radius,
   border/elevation, motion, and control states.
-- `ElsepageDesignComponents.swift` — Button, Icon Button, List Row, Section
-  Header, Input, Card, Empty/Loading/Error, Banner/Toast.
-- `ComponentCatalogView.swift` — DEBUG-only catalog with Light, Dark, and
-  Accessibility XL previews.
-- `ElsepageTheme.swift` and `ElsepageComponents.swift` — the legacy tokens and
-  components still used by existing screens. They remain compatible; migrate
-  one surface at a time.
+- `StudyPaperSurface.swift` — pre-baked cotton-paper grain tile and
+  `.studyPaperCanvas()` surface modifier for Private Study screens.
+- `ElsepageComponents.swift` — shared icon button, book cover, search field,
+  and floating glass helpers.
+- `ElsepageTheme.swift` — legacy `Color.elsepage*` palette bridge and
+  key-moment motion helpers.
 
 ## Rules
 

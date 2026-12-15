@@ -18,6 +18,14 @@ public struct PaletteRGB: Equatable, Sendable {
         self.blue = min(max(blue, 0), 1)
     }
 
+    public init(hex: UInt32) {
+        self.init(
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255
+        )
+    }
+
     /// WCAG 2.1 relative luminance.
     public var relativeLuminance: Double {
         func linearize(_ channel: Double) -> Double {
@@ -70,96 +78,108 @@ public enum ElsepagePalette {
         public func resolve(dark: Bool) -> PaletteRGB { dark ? self.dark : self.light }
     }
 
-    /// Page background (Light: warm Swiss off-white #F6F5F2; Dark: native monochrome #0B0B0B).
+    /// Page background (Light: warm cotton paper #F6F1E7; Dark: night-reading charcoal #151210).
     public static let background = ThemePair(
-        light: PaletteRGB(red: 0.964705882, green: 0.960784314, blue: 0.949019608),
-        dark: PaletteRGB(red: 0.043137255, green: 0.043137255, blue: 0.043137255)
+        light: PaletteRGB(hex: 0xF6F1E7),
+        dark: PaletteRGB(hex: 0x151210)
     )
 
-    /// Card, form and navigation surface.
+    /// Card, form and navigation surface (ivory stationery).
     public static let surface = ThemePair(
-        light: PaletteRGB(red: 1, green: 1, blue: 1),
-        dark: PaletteRGB(red: 0.094117647, green: 0.094117647, blue: 0.094117647)
+        light: PaletteRGB(hex: 0xFAF7F0),
+        dark: PaletteRGB(hex: 0x1E1A16)
     )
 
     /// Secondary card and response surfaces nested inside the primary surface.
     public static let surfaceSecondary = ThemePair(
-        light: PaletteRGB(red: 0.925490196, green: 0.917647059, blue: 0.894117647),
-        dark: PaletteRGB(red: 0.133333333, green: 0.133333333, blue: 0.133333333)
+        light: PaletteRGB(hex: 0xEDE6D8),
+        dark: PaletteRGB(hex: 0x27221D)
     )
 
     /// Hairlines and outlines.
     public static let border = ThemePair(
-        light: PaletteRGB(red: 0.862745098, green: 0.850980392, blue: 0.819607843),
-        dark: PaletteRGB(red: 0.203921569, green: 0.203921569, blue: 0.203921569)
+        light: PaletteRGB(hex: 0xDDD3C2),
+        dark: PaletteRGB(hex: 0x38312A)
     )
 
-    /// Primary reading and UI text (Light: warm sumi charcoal #242320 to reduce
-    /// stark black glare on CJK glyphs; Dark: 89% pure monochrome #E4E4E4 to
-    /// suppress OLED Hanzi halation).
+    /// Primary reading and UI text (Light: warm pine-soot ink #27231E; Dark: parchment #E6E0D6).
     public static let contentPrimary = ThemePair(
-        light: PaletteRGB(red: 0.141176471, green: 0.137254902, blue: 0.125490196),
-        dark: PaletteRGB(red: 0.894117647, green: 0.894117647, blue: 0.894117647)
+        light: PaletteRGB(hex: 0x27231E),
+        dark: PaletteRGB(hex: 0xE6E0D6)
     )
 
     /// Secondary text and metadata.
     public static let contentSecondary = ThemePair(
-        light: PaletteRGB(red: 0.368627451, green: 0.360784314, blue: 0.337254902),
-        dark: PaletteRGB(red: 0.619607843, green: 0.619607843, blue: 0.619607843)
+        light: PaletteRGB(hex: 0x5D554A),
+        dark: PaletteRGB(hex: 0xADA395)
     )
 
     /// Tertiary text and placeholders (AA >= 4.5:1 on background, surface, and sepia).
     public static let contentTertiary = ThemePair(
-        light: PaletteRGB(red: 0.403921569, green: 0.396078431, blue: 0.368627451),
-        dark: PaletteRGB(red: 0.541176471, green: 0.541176471, blue: 0.541176471)
+        light: PaletteRGB(hex: 0x685F53),
+        dark: PaletteRGB(hex: 0x978D7F)
     )
 
-    /// Product identity and emphasis (Light: deep indigo #234B5A; Dark: native monochrome).
+    /// Product identity and emphasis (Light: study pine green #2E5947; Dark: jade pine #7EA994).
     public static let brand = ThemePair(
-        light: PaletteRGB(red: 0.137254902, green: 0.294117647, blue: 0.352941176),
-        dark: PaletteRGB(red: 0.960784314, green: 0.960784314, blue: 0.960784314)
+        light: PaletteRGB(hex: 0x2E5947),
+        dark: PaletteRGB(hex: 0x7EA994)
     )
 
     /// Interactive controls, links and primary buttons.
     public static let interactive = ThemePair(
-        light: PaletteRGB(red: 0.137254902, green: 0.294117647, blue: 0.352941176),
-        dark: PaletteRGB(red: 0.960784314, green: 0.960784314, blue: 0.960784314)
+        light: PaletteRGB(hex: 0x2E5947),
+        dark: PaletteRGB(hex: 0x7EA994)
     )
 
     /// Soft tinted surface for subtle callout bands, linked memories, and pending prompts.
     public static let accentSoft = ThemePair(
-        light: PaletteRGB(red: 0.909803922, green: 0.941176471, blue: 0.952941176),
-        dark: PaletteRGB(red: 0.133333333, green: 0.133333333, blue: 0.133333333)
+        light: PaletteRGB(hex: 0xE5EDE7),
+        dark: PaletteRGB(hex: 0x222C27)
     )
 
     /// Content drawn on an interactive fill.
     public static let onInteractive = ThemePair(
-        light: PaletteRGB(red: 1, green: 1, blue: 1),
-        dark: PaletteRGB(red: 0.066666667, green: 0.066666667, blue: 0.066666667)
+        light: PaletteRGB(hex: 0xFAF7F0),
+        dark: PaletteRGB(hex: 0x151210)
     )
 
     /// Completed, connected and ready states.
     public static let success = ThemePair(
-        light: PaletteRGB(red: 0.137254902, green: 0.478431373, blue: 0.231372549),
-        dark: PaletteRGB(red: 0.439215686, green: 0.847058824, blue: 0.545098039)
+        light: PaletteRGB(hex: 0x2A6242),
+        dark: PaletteRGB(hex: 0x74B58D)
     )
 
     /// Attention needed, but not a failure.
     public static let warning = ThemePair(
-        light: PaletteRGB(red: 0.541176471, green: 0.352941176, blue: 0),
-        dark: PaletteRGB(red: 0.941176471, green: 0.705882353, blue: 0.301960784)
+        light: PaletteRGB(hex: 0x8A5618),
+        dark: PaletteRGB(hex: 0xD9A758)
     )
 
     /// Destructive action, recording and failure.
     public static let danger = ThemePair(
-        light: PaletteRGB(red: 0.705882353, green: 0.137254902, blue: 0.094117647),
-        dark: PaletteRGB(red: 1, green: 0.478431373, blue: 0.439215686)
+        light: PaletteRGB(hex: 0xA63A2B),
+        dark: PaletteRGB(hex: 0xE07A68)
     )
 
     /// Reader sepia theme background (reader chrome sits on it).
     public static let readerSepia = ThemePair(
-        light: PaletteRGB(red: 0.965, green: 0.945, blue: 0.902),
-        dark: PaletteRGB(red: 0.14, green: 0.13, blue: 0.105)
+        light: PaletteRGB(hex: 0xF3EBDC),
+        dark: PaletteRGB(hex: 0x211C17)
+    )
+
+    /// Private index box facet markers (My Mind: views / questions / memories).
+    public static let facetThought = ThemePair(
+        light: PaletteRGB(hex: 0x2E5947),
+        dark: PaletteRGB(hex: 0x7EA994)
+    )
+    public static let facetQuestion = ThemePair(
+        light: PaletteRGB(hex: 0x9E4B35),
+        dark: PaletteRGB(hex: 0xD2866F)
+    )
+    public static let facetMemory = ThemePair(
+        light: PaletteRGB(hex: 0x8A6428),
+        dark: PaletteRGB(hex: 0xCBA463)
     )
 }
 

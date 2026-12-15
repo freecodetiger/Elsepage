@@ -35,10 +35,8 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(ElsepageRadius.card, ElsepageRadius.md)
     }
 
-    func testEveryButtonRoleAndStateIsCatalogued() {
-        XCTAssertEqual(ElsepageButtonRole.allCases.count, 4)
+    func testControlStatesAreCatalogued() {
         XCTAssertEqual(ElsepageControlState.allCases.count, 4)
-        XCTAssertEqual(ElsepageBannerStyle.allCases.count, 4)
     }
 
     func testElevationAliasesStayInSync() {

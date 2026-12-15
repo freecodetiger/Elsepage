@@ -66,10 +66,9 @@ struct LibraryView: View {
                 ShelfWoodPalette.bookcaseWall(dark: isDark).ignoresSafeArea()
                 if model.books.isEmpty {
                     if model.hasLoaded {
-                        ZStack {
-                            ElsepageColor.canvas.ignoresSafeArea()
-                            emptyLibrary
-                        }
+                        emptyLibrary
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .studyPaperCanvas()
                     }
                 } else {
                     bookcaseStage
@@ -232,7 +231,6 @@ struct LibraryView: View {
             )
             ZStack {
                 if isSearching {
-                    ElsepageColor.canvas.ignoresSafeArea()
                     searchResults(model)
                 } else {
                     Bookcase3DSceneView(
@@ -344,32 +342,37 @@ struct LibraryView: View {
     @ViewBuilder
     private func searchResults(_ model: LibraryModel) -> some View {
         let matches = model.visibleBooks
-        if matches.isEmpty {
-            VStack(spacing: 12) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 26, weight: .ultraLight))
-                    .foregroundStyle(ElsepageColor.textTertiary)
-                    .accessibilityHidden(true)
-                Text("没有找到与「\(model.searchQuery)」相关的书籍")
-                    .font(.subheadline)
-                    .foregroundStyle(ElsepageColor.textSecondary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .padding(.horizontal, 24)
-            .padding(.top, 120)
-        } else {
-            ScrollView {
-                LazyVStack(spacing: 14) {
-                    ForEach(matches) { book in
-                        searchResultRow(book)
-                    }
+        Group {
+            if matches.isEmpty {
+                VStack(spacing: 10) {
+                    Text("书房里暂未翻到与「\(model.searchQuery)」相关的痕迹。")
+                        .font(ElsepageFont.studyEmptyWhisper)
+                        .tracking(0.5)
+                        .lineSpacing(8)
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .multilineTextAlignment(.center)
+                    Text("换一个词，或回书架慢慢翻找。")
+                        .font(.footnote)
+                        .foregroundStyle(ElsepageColor.textTertiary)
                 }
-                .padding(.horizontal, ElsepageSpacing.page)
-                .padding(.top, 66)
-                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.horizontal, 24)
+                .padding(.top, 120)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(matches) { book in
+                            searchResultRow(book)
+                        }
+                    }
+                    .padding(.horizontal, ElsepageSpacing.page)
+                    .padding(.top, 66)
+                    .padding(.bottom, 28)
+                }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .studyPaperCanvas()
     }
 
     private func searchResultRow(_ book: Book) -> some View {
@@ -392,7 +395,8 @@ struct LibraryView: View {
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(book.title)
-                        .font(.system(.callout, design: .default, weight: .regular))
+                        .font(ElsepageFont.studyBookTitle)
+                        .tracking(0.2)
                         .foregroundStyle(ElsepageColor.textPrimary)
                         .lineLimit(2)
 
@@ -425,14 +429,14 @@ struct LibraryView: View {
                     .foregroundStyle(ElsepageColor.textTertiary)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ElsepageSpacing.lg)
             .padding(.vertical, 14)
-            .background(ElsepageColor.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(ElsepageColor.border.opacity(0.7), lineWidth: ElsepageBorder.hairline)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(ElsepageColor.border)
+                    .frame(height: ElsepageBorder.hairline)
             }
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -488,38 +492,41 @@ struct LibraryView: View {
     // MARK: - Empty Library & Import Status
 
     private var emptyLibrary: some View {
-        VStack(spacing: ElsepageTheme.Spacing.large) {
+        VStack(spacing: ElsepageSpacing.xl) {
             Image(systemName: "books.vertical")
                 .font(.system(size: 34, weight: .light))
-                .foregroundStyle(.elsepageInteractive)
+                .foregroundStyle(ElsepageColor.accent)
                 .accessibilityHidden(true)
-            VStack(spacing: ElsepageTheme.Spacing.small) {
-                Text("带一本书进来")
-                    .font(ElsepageTheme.Typography.emptyStateTitle)
-                Text("从“文件”导入无 DRM 的 EPUB。\n没有网络或 AI，也可以安静地读完它。")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
+            VStack(spacing: ElsepageSpacing.sm) {
+                Text("书架还空着，先请一本书进来。")
+                    .font(ElsepageFont.studyEmptyWhisper)
+                    .tracking(0.5)
+                    .lineSpacing(8)
+                    .foregroundStyle(ElsepageColor.textPrimary)
                     .multilineTextAlignment(.center)
+                Text("支持导入本地 EPUB 电子书")
+                    .font(.footnote)
+                    .foregroundStyle(ElsepageColor.textTertiary)
             }
-            Button("导入 EPUB") { importing = true }
+            Button("导入一本书") { importing = true }
                 .buttonStyle(.borderedProminent)
                 .tint(.elsepageInteractive)
                 .foregroundStyle(Color.elsepageOnInteractive)
                 .disabled(model.isImporting)
         }
-        .padding(ElsepageTheme.Spacing.xLarge)
+        .padding(ElsepageSpacing.xxl)
     }
 
     private var importStatus: some View {
-        HStack(spacing: ElsepageTheme.Spacing.small) {
+        HStack(spacing: ElsepageSpacing.sm) {
             ProgressView()
             Text("正在导入 EPUB…").font(.subheadline.weight(.medium))
         }
-        .padding(.horizontal, ElsepageTheme.Spacing.medium)
-        .padding(.vertical, ElsepageTheme.Spacing.small)
+        .padding(.horizontal, ElsepageSpacing.lg)
+        .padding(.vertical, ElsepageSpacing.sm)
         .background(Color.elsepageSurface, in: Capsule())
         .overlay(Capsule().stroke(Color.elsepageBorder))
-        .padding(.bottom, ElsepageTheme.Spacing.small)
+        .padding(.bottom, ElsepageSpacing.sm)
         .accessibilityElement(children: .combine)
     }
 
