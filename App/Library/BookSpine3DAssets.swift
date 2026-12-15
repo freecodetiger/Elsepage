@@ -27,18 +27,31 @@ enum BookSpine3DAssets {
 
     /// Silently requests iOS's built-in on-demand `STSongti-SC-Regular` font once in the
     /// background so Songti spines upgrade seamlessly without bundling extra megabytes.
-    static func prefetchOptionalSystemFontsIfNeeded(onAvailable: (@MainActor () -> Void)? = nil) {
+    /// IMPORTANT: CoreText invokes the progress block on its private background queue
+    /// (`com.apple.CoreText.progressCallback`), so the C callback MUST be created inside
+    /// a `nonisolated` function to avoid Swift 6's implicit `@MainActor` queue assertion.
+    static func prefetchOptionalSystemFontsIfNeeded(onAvailable: (@MainActor @Sendable () -> Void)? = nil) {
         guard !didRequestSystemSongti else { return }
         didRequestSystemSongti = true
         if UIFont(name: "STSongti-SC-Regular", size: 12) != nil { return }
 
-        let desc = CTFontDescriptorCreateWithNameAndSize("STSongti-SC-Regular" as CFString, 0)
+        requestCoreTextFontMatch(postScriptName: "STSongti-SC-Regular") {
+            Task { @MainActor in
+                guard UIFont(name: "STSongti-SC-Regular", size: 12) != nil else { return }
+                spineTextureCache.removeAllObjects()
+                onAvailable?()
+            }
+        }
+    }
+
+    private nonisolated static func requestCoreTextFontMatch(
+        postScriptName: String,
+        onDidFinish: @escaping @Sendable () -> Void
+    ) {
+        let desc = CTFontDescriptorCreateWithNameAndSize(postScriptName as CFString, 0)
         CTFontDescriptorMatchFontDescriptorsWithProgressHandler([desc] as CFArray, nil) { state, _ in
             if state == .didFinish {
-                Task { @MainActor in
-                    spineTextureCache.removeAllObjects()
-                    onAvailable?()
-                }
+                onDidFinish()
             }
             return true
         }
