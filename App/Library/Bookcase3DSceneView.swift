@@ -23,6 +23,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
     let progressSnapshot: [BookID: Double]
     let highlightToken: UUID?
     let focusedBookID: BookID?
+    let focusProgress: CGFloat
     let viewportSize: CGSize
     let onSelectBook: (Book, CGRect) -> Void
     let onDragStateChange: (Bool, String?) -> Void
@@ -44,6 +45,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         context.coordinator.sync(
             model: model,
             focusedBookID: focusedBookID,
+            focusProgress: focusProgress,
             viewportSize: viewportSize,
             dark: colorScheme == .dark
         )
@@ -93,6 +95,13 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         private var blockedStripEntity: Entity?
         private var extraDragTierEntity: Entity?
         private var autoScrollDisplayLink: CADisplayLink?
+        private var cameraDollyDisplayLink: CADisplayLink?
+        private var cameraFocusDolly: Float = 0
+        private var cameraDollyStart: Float = 0
+        private var cameraDollyTarget: Float = 0
+        private var cameraDollyStartTime: CFTimeInterval = 0
+        private let cameraDollyDuration: CFTimeInterval = 0.30
+        private let maxCameraDollyMeters: Float = 0.046
         private var latestDragTouchPoint: CGPoint = .zero
         private var lastEvaluatedTargetRow: Int?
         private var lastFullWarningRow: Int?
@@ -152,6 +161,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
 
         func teardown() {
             stopAutoScroll()
+            stopCameraDollyAnimation()
             highlightBobTask?.cancel()
             highlightClearTask?.cancel()
             iblLoadTask?.cancel()
@@ -178,6 +188,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 self.sync(
                     model: model,
                     focusedBookID: self.lastSyncedFocusedID,
+                    focusProgress: CGFloat(self.cameraDollyTarget),
                     viewportSize: self.lastSyncedViewport,
                     dark: self.lastAppliedDark ?? false
                 )
@@ -221,6 +232,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         func sync(
             model: LibraryModel,
             focusedBookID: BookID?,
+            focusProgress: CGFloat,
             viewportSize: CGSize,
             dark: Bool
         ) {
@@ -231,6 +243,8 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             let usablePt = BookSpineMetrics.usableRowWidth(forViewportWidth: Double(viewportSize.width))
             lastUsableWidthPt = usablePt
             model.reconcileBookcaseLayout(usableWidth: usablePt)
+
+            updateCameraFocusDolly(target: reduceMotion ? 0 : Float(min(1, max(0, focusProgress))))
 
             let lookup = model.booksByID
             currentBooksByID = lookup
@@ -395,8 +409,57 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             // Position initial camera Y so the top cabinet crown sits right behind the top safe area
             initialCameraY = -(visibleHeightMeters * 0.5)
             cameraEntity.position.x = 0
-            cameraEntity.position.z = plankFrontZ + cameraDistanceFromFront
+            cameraEntity.position.z = plankFrontZ + cameraDistanceFromFront + cameraFocusDolly * maxCameraDollyMeters
             syncCameraToScrollOffset()
+        }
+
+        /// Smoothly dollies the 3D camera backward (+46mm) when a book is pulled out
+        /// and glides it back to exact rest on dismiss — zero 2D `.scaleEffect` jumps.
+        private func updateCameraFocusDolly(target: Float) {
+            let delta = abs(target - cameraDollyTarget)
+            guard delta > 0.0005 || abs(target - cameraFocusDolly) > 0.0005 else { return }
+
+            // Interactive pull-down drag sends small continuous updates: track 1:1 immediately.
+            let isSmallInteractiveStep = abs(target - cameraFocusDolly) < 0.22 && target > 0.01 && target < 0.99
+            cameraDollyTarget = target
+            if isSmallInteractiveStep {
+                stopCameraDollyAnimation()
+                cameraFocusDolly = target
+                applyCameraDollyZ()
+                return
+            }
+
+            // Tap-to-open (0 -> 1) or tap-to-dismiss (1 -> 0): smooth 120Hz ease-out dolly.
+            cameraDollyStart = cameraFocusDolly
+            cameraDollyStartTime = CACurrentMediaTime()
+            if cameraDollyDisplayLink == nil {
+                let link = CADisplayLink(target: self, selector: #selector(handleCameraDollyTick(_:)))
+                link.add(to: .main, forMode: .common)
+                cameraDollyDisplayLink = link
+            }
+        }
+
+        private func stopCameraDollyAnimation() {
+            cameraDollyDisplayLink?.invalidate()
+            cameraDollyDisplayLink = nil
+        }
+
+        @objc private func handleCameraDollyTick(_ link: CADisplayLink) {
+            let elapsed = CACurrentMediaTime() - cameraDollyStartTime
+            let rawT = min(1.0, max(0.0, elapsed / cameraDollyDuration))
+            // Smooth cubic ease-out curve matching the focus overlay transition
+            let eased = Float(1.0 - pow(1.0 - rawT, 3.0))
+            cameraFocusDolly = cameraDollyStart + (cameraDollyTarget - cameraDollyStart) * eased
+            applyCameraDollyZ()
+            if rawT >= 1.0 {
+                cameraFocusDolly = cameraDollyTarget
+                applyCameraDollyZ()
+                stopCameraDollyAnimation()
+            }
+        }
+
+        private func applyCameraDollyZ() {
+            cameraEntity.position.z = plankFrontZ + cameraDistanceFromFront + cameraFocusDolly * maxCameraDollyMeters
         }
 
         private func updateScrollContentSize(viewportSize: CGSize, extraTiers: Int = 0) {
@@ -1094,6 +1157,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                     sync(
                         model: model,
                         focusedBookID: lastSyncedFocusedID,
+                        focusProgress: CGFloat(cameraDollyTarget),
                         viewportSize: lastSyncedViewport,
                         dark: lastAppliedDark ?? false
                     )

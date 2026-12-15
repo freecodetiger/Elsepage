@@ -78,19 +78,23 @@ struct FocusedBookOverlay: View {
         let tiltDegrees: Double = reduceMotion ? 0 : Double(dismissRatio * 8)
 
         ZStack {
-            // Optical depth-of-field scrim + tap-to-return-to-shelf backdrop
-            ShelfWoodPalette.focusScrim(dark: isDark)
-                .opacity(Double(focusProgress))
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    dismissAnimated()
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("放回书架")
-                .accessibilityHint("轻点把《\(book.title)》放回书架原位")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { dismissAnimated() }
+            // Hardware-accelerated continuous optical blur + soft scrim over the live 3D bookcase
+            // (zero SwiftUI `.blur` layer teardown jumps on Metal ARView!)
+            ZStack {
+                OpticalBlurBackdrop(intensity: focusProgress, isDark: isDark)
+                ShelfWoodPalette.focusScrim(dark: isDark)
+                    .opacity(Double(focusProgress))
+            }
+            .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture {
+                dismissAnimated()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("放回书架")
+            .accessibilityHint("轻点把《\(book.title)》放回书架原位")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { dismissAnimated() }
 
             // Focused book + clean CJK metadata card
             VStack(spacing: 0) {
@@ -131,51 +135,12 @@ struct FocusedBookOverlay: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .gesture(pullDownToReturnGesture)
-
-            // Quiet top-right floating circular glass menu for per-book spine customization & shelf placement
-            VStack {
-                HStack {
-                    Spacer(minLength: 0)
-                    Menu {
-                        Button {
-                            onRequestCustomize()
-                        } label: {
-                            Label("自定义书脊外观", systemImage: "paintbrush")
-                        }
-                        Button {
-                            onRequestMoveSheet()
-                        } label: {
-                            Label("移至其他书架层", systemImage: "books.vertical")
-                        }
-                        Divider()
-                        Button(role: .destructive) {
-                            onRequestDelete()
-                        } label: {
-                            Label("从书架移除", systemImage: "trash")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(ElsepageColor.textPrimary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .elsepageFloatingGlass(Circle())
-                    .accessibilityLabel("更多书籍选项")
-                }
-                .padding(.horizontal, ElsepageSpacing.page)
-                .padding(.top, 6)
-                Spacer(minLength: 0)
-            }
-            .opacity(presented ? Double(max(0, 1 - dismissRatio * 1.4)) : 0)
-            .allowsHitTesting(presented && !isDismissing)
         }
         .onAppear {
             Haptics.bookPulled()
             let animation: Animation = reduceMotion
                 ? .easeOut(duration: 0.22)
-                : .spring(response: 0.44, dampingFraction: 0.84)
+                : .easeOut(duration: 0.34)
             withAnimation(animation) {
                 presented = true
                 focusProgress = 1
@@ -354,16 +319,15 @@ struct FocusedBookOverlay: View {
         guard !isDismissing else { return }
         isDismissing = true
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-        let animation: Animation = reduceMotion
-            ? .easeOut(duration: 0.18)
-            : .spring(response: 0.34, dampingFraction: 0.88)
-        withAnimation(animation) {
+        let duration: Double = reduceMotion ? 0.18 : 0.30
+        withAnimation(.easeOut(duration: duration)) {
             presented = false
             dragOffsetY = 0
             focusProgress = 0
         }
-        let delay: Double = reduceMotion ? 0.18 : 0.28
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+        // Wait for the full ease-out curve to finish before unmounting so the 3D bookcase,
+        // blur backdrop, and top-right glass button settle smoothly with zero snap.
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.02) {
             onDismissComplete()
         }
     }
@@ -379,5 +343,80 @@ struct FocusedBookOverlay: View {
             parts.append("未开始阅读")
         }
         return parts.joined(separator: "，")
+    }
+}
+
+/// Hardware-accelerated continuous `UIVisualEffectView` blur driven by SwiftUI's
+/// `Animatable` interpolation. Composites cleanly over a live Metal `ARView` with
+/// zero 1-frame filter teardown flashes when opening or dismissing a book.
+private struct OpticalBlurBackdrop: View, @MainActor Animatable {
+    var intensity: CGFloat
+    let isDark: Bool
+
+    var animatableData: CGFloat {
+        get { intensity }
+        set { intensity = newValue }
+    }
+
+    var body: some View {
+        OpticalBlurRepresentable(intensity: intensity, isDark: isDark)
+    }
+}
+
+private struct OpticalBlurRepresentable: UIViewRepresentable {
+    let intensity: CGFloat
+    let isDark: Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let view = UIVisualEffectView(effect: nil)
+        view.isUserInteractionEnabled = false
+        context.coordinator.configure(view: view, isDark: isDark)
+        context.coordinator.setIntensity(intensity)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIVisualEffectView, context: Context) {
+        context.coordinator.configure(view: uiView, isDark: isDark)
+        context.coordinator.setIntensity(intensity)
+    }
+
+    static func dismantleUIView(_ uiView: UIVisualEffectView, coordinator: Coordinator) {
+        coordinator.teardown()
+    }
+
+    @MainActor
+    final class Coordinator {
+        private var animator: UIViewPropertyAnimator?
+        private var configuredDark: Bool?
+
+        func configure(view: UIVisualEffectView, isDark: Bool) {
+            guard configuredDark != isDark || animator == nil else { return }
+            teardown()
+            configuredDark = isDark
+            view.effect = nil
+            let style: UIBlurEffect.Style = isDark ? .systemThinMaterialDark : .systemThinMaterialLight
+            let anim = UIViewPropertyAnimator(duration: 1.0, curve: .linear) { [weak view] in
+                view?.effect = UIBlurEffect(style: style)
+            }
+            anim.pausesOnCompletion = true
+            animator = anim
+        }
+
+        func setIntensity(_ value: CGFloat) {
+            let clamped = min(1, max(0, value))
+            // Keep blur creamy & photographic (~52% of full material) so the mahogany
+            // cabinet and colorful book spines stay recognizable in soft bokeh behind.
+            animator?.fractionComplete = clamped * 0.52
+        }
+
+        func teardown() {
+            animator?.stopAnimation(true)
+            animator?.finishAnimation(at: .current)
+            animator = nil
+        }
     }
 }

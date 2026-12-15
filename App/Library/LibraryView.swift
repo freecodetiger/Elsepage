@@ -72,9 +72,6 @@ struct LibraryView: View {
             }
             .overlay(alignment: .top) {
                 floatingShelfControls
-                    .opacity(Double(max(0, 1 - focusProgress)) * (isDragging3DBook ? 0.25 : 1.0))
-                    .offset(y: -8 * focusProgress)
-                    .allowsHitTesting(focusProgress < 0.05 && !isDragging3DBook)
             }
             .overlay(alignment: .top) {
                 if let warning = dragWarningBanner {
@@ -241,6 +238,7 @@ struct LibraryView: View {
                         progressSnapshot: model.readingProgress,
                         highlightToken: model.highlightedBook?.token,
                         focusedBookID: focusedSelection?.book.id,
+                        focusProgress: focusProgress,
                         viewportSize: fullScreenSize,
                         onSelectBook: { book, frame in
                             model.clearHighlight()
@@ -253,8 +251,6 @@ struct LibraryView: View {
                         }
                     )
                     .ignoresSafeArea()
-                    .scaleEffect(1 - 0.04 * focusProgress)
-                    .blur(radius: focusProgress > 0.005 ? 16 * focusProgress : 0)
                     .allowsHitTesting(focusedSelection == nil)
                     .accessibilityHidden(focusedSelection != nil)
 
@@ -547,10 +543,56 @@ struct LibraryView: View {
                 ElsepageFloatingGlassButton(systemName: "magnifyingglass", accessibilityLabel: "搜索并定位书籍") {
                     withAnimation(.snappy(duration: 0.2)) { showsSearch = true }
                 }
+                .opacity(Double(max(0, 1 - focusProgress * 1.4)) * (isDragging3DBook ? 0.25 : 1.0))
+                .allowsHitTesting(focusProgress < 0.05 && !isDragging3DBook)
+
                 Spacer(minLength: 0)
-                ElsepageFloatingGlassButton(systemName: "gearshape", accessibilityLabel: "设置") {
-                    showsSettings = true
+
+                // Exact same 44×44 top-right circular glass slot: smoothly cross-fades in place
+                // between Settings (`gearshape`) and focused book actions (`ellipsis`) with 0pt offset.
+                ZStack {
+                    ElsepageFloatingGlassButton(systemName: "gearshape", accessibilityLabel: "设置") {
+                        showsSettings = true
+                    }
+                    .opacity(Double(max(0, 1 - focusProgress * 1.6)) * (isDragging3DBook ? 0.25 : 1.0))
+                    .scaleEffect(1 - 0.12 * min(1, focusProgress))
+                    .allowsHitTesting(focusProgress < 0.1 && !isDragging3DBook)
+
+                    if let focused = focusedSelection {
+                        let latestBook = model.booksByID[focused.book.id] ?? focused.book
+                        Menu {
+                            Button {
+                                bookToCustomize = latestBook
+                            } label: {
+                                Label("自定义书脊外观", systemImage: "paintbrush")
+                            }
+                            Button {
+                                bookToMove = latestBook
+                            } label: {
+                                Label("移至其他书架层", systemImage: "books.vertical")
+                            }
+                            Divider()
+                            Button(role: .destructive) {
+                                model.pendingDeletion = latestBook
+                            } label: {
+                                Label("从书架移除", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(ElsepageColor.textPrimary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .elsepageFloatingGlass(Circle())
+                        .accessibilityLabel("更多书籍选项")
+                        .opacity(Double(max(0, (focusProgress - 0.25) / 0.75)))
+                        .scaleEffect(0.88 + 0.12 * min(1, focusProgress))
+                        .allowsHitTesting(focusProgress > 0.45)
+                    }
                 }
+                .frame(width: 44, height: 44)
             }
         }
         .padding(.horizontal, ElsepageSpacing.page)
