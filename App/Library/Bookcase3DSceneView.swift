@@ -1,0 +1,611 @@
+import LibraryCore
+import RealityKit
+import SwiftUI
+import UIKit
+
+/// RealityKit PBR 3D multi-tier wooden library bookcase hosted in a non-AR `ARView`
+/// with a transparent native `UIScrollView` synchronized 1:1 to the 3D camera height.
+/// Delivers true single-point perspective (top shelves seen slightly from below,
+/// bottom shelves revealing cream page-block tops & sunlit oak floors), real PBR oak/walnut
+/// normals & roughness, baked shelf-cavity AO, gravity-obeying draped silk ribbon bookmark,
+/// brushed brass bookends, and real 3D empty slots during optical depth-of-field pull-out.
+struct Bookcase3DSceneView: UIViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @Bindable var model: LibraryModel
+    let focusedBookID: BookID?
+    let viewportSize: CGSize
+    let onSelectBook: (Book, CGRect) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onSelectBook: onSelectBook)
+    }
+
+    func makeUIView(context: Context) -> Bookcase3DHostView {
+        let host = Bookcase3DHostView()
+        context.coordinator.attach(to: host)
+        return host
+    }
+
+    func updateUIView(_ host: Bookcase3DHostView, context: Context) {
+        context.coordinator.onSelectBook = onSelectBook
+        context.coordinator.reduceMotion = reduceMotion
+        context.coordinator.sync(
+            model: model,
+            focusedBookID: focusedBookID,
+            viewportSize: viewportSize,
+            dark: colorScheme == .dark
+        )
+    }
+
+    // MARK: - Coordinator
+
+    @MainActor
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        var onSelectBook: (Book, CGRect) -> Void
+        var reduceMotion: Bool = false
+
+        private weak var host: Bookcase3DHostView?
+        private var rootAnchor = AnchorEntity(world: .zero)
+        private var bookcaseEntity = Entity()
+        private var cameraEntity = PerspectiveCamera()
+        private var sunLightEntity = DirectionalLight()
+        private var fillLightEntity = DirectionalLight()
+
+        private var bookEntities: [BookID: Entity] = [:]
+        private var bookBoundsLocal: [BookID: (width: Float, height: Float)] = [:]
+        private var ribbonEntity: Entity?
+        private var highlightMarkerEntity: Entity?
+
+        private var currentBooksByID: [BookID: Book] = [:]
+        private var currentLayout: BookcaseLayout = BookcaseLayout()
+        private var lastBuiltSignature: BuildSignature?
+        private var lastAppliedDark: Bool?
+        private var lastHighlightToken: UUID?
+        private var hasPerformedInitialScroll = false
+        private var highlightClearTask: Task<Void, Never>?
+        private var iblLoadTask: Task<Void, Never>?
+
+        // Physical bookcase dimensions in SI meters (1 pt == 1 mm)
+        private let compartmentHeight: Float = 0.212
+        private let plankThickness: Float = 0.015
+        private let sideStileWidth: Float = 0.016
+        private let cabinetDepth: Float = 0.192
+        private let plankFrontZ: Float = 0.096
+        private let bookInsetFromFrontLip: Float = 0.020
+        private let topCrownHeight: Float = 0.082
+        private let verticalFOVDegrees: Float = 45.0
+
+        private var tierStep: Float { compartmentHeight + plankThickness }
+        private var innerWidthMeters: Float = 0.354
+        private var totalCabinetWidth: Float { innerWidthMeters + sideStileWidth * 2 }
+        private var cameraDistanceFromFront: Float = 0.98
+        private var ptsPerMeter: CGFloat = 1000
+        private var initialCameraY: Float = -0.34
+        private var displayedTierCount: Int = 3
+
+        private struct BuildSignature: Equatable {
+            let rows: [[BookID]]
+            let bookStamps: [String]
+            let lastReadID: BookID?
+            let highlightedID: BookID?
+            let dark: Bool
+            let usableWidthBucket: Int
+        }
+
+        init(onSelectBook: @escaping (Book, CGRect) -> Void) {
+            self.onSelectBook = onSelectBook
+        }
+
+        func attach(to host: Bookcase3DHostView) {
+            self.host = host
+            host.scrollView.delegate = self
+
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+            tap.cancelsTouchesInView = false
+            host.scrollView.addGestureRecognizer(tap)
+
+            setupScene(in: host.arView)
+        }
+
+        private func setupScene(in arView: ARView) {
+            arView.renderOptions.insert(.disableMotionBlur)
+            arView.renderOptions.insert(.disableAREnvironmentLighting)
+
+            cameraEntity.camera = PerspectiveCameraComponent(
+                near: 0.05,
+                far: 8.0,
+                fieldOfViewInDegrees: verticalFOVDegrees,
+                fieldOfViewOrientation: .vertical
+            )
+            rootAnchor.addChild(cameraEntity)
+            rootAnchor.addChild(bookcaseEntity)
+
+            // Main warm sunlight / study lamp casting genuine soft shadows into shelf cavities
+            sunLightEntity.shadow = DirectionalLightComponent.Shadow(
+                shadowProjection: .automatic(maximumDistance: 2.8),
+                depthBias: 0.0018
+            )
+            rootAnchor.addChild(sunLightEntity)
+
+            // Soft fill directional light (no shadow) keeping crevices velvety and readable
+            fillLightEntity.shadow = nil
+            rootAnchor.addChild(fillLightEntity)
+
+            arView.scene.addAnchor(rootAnchor)
+        }
+
+        func sync(
+            model: LibraryModel,
+            focusedBookID: BookID?,
+            viewportSize: CGSize,
+            dark: Bool
+        ) {
+            guard let host, viewportSize.width > 10, viewportSize.height > 10 else { return }
+
+            let usablePt = BookSpineMetrics.usableRowWidth(forViewportWidth: Double(viewportSize.width))
+            model.reconcileBookcaseLayout(usableWidth: usablePt)
+
+            let lookup = model.booksByID
+            currentBooksByID = lookup
+            currentLayout = model.bookcaseLayout
+
+            // 1. Update lighting & backdrop if color scheme changed
+            if lastAppliedDark != dark {
+                lastAppliedDark = dark
+                applyAtmosphere(in: host.arView, dark: dark)
+            }
+
+            // 2. Compute exact perspective camera distance so left/right wooden stiles
+            //    frame the screen edges cleanly (matching 北极星图 1).
+            innerWidthMeters = Float(usablePt) * BookSpine3DAssets.ptToMeters + 0.012
+            updateCameraFraming(viewportSize: viewportSize)
+
+            // 3. Rebuild 3D geometry only when books, layout, covers, highlight, or theme changed
+            let stamps: [String] = model.bookcaseLayout.rows.flatMap { row in
+                row.compactMap { id -> String? in
+                    guard let b = lookup[id] else { return nil }
+                    let prog = Int(((model.progress(for: b) ?? 0) * 20).rounded())
+                    let hasCover = model.spineColor(for: b) != nil ? 1 : 0
+                    return "\(id.description)-\(b.title.hashValue)-\(prog)-\(hasCover)"
+                }
+            }
+            let signature = BuildSignature(
+                rows: model.bookcaseLayout.rows,
+                bookStamps: stamps,
+                lastReadID: model.lastReadBook?.id,
+                highlightedID: model.highlightedBook?.bookID,
+                dark: dark,
+                usableWidthBucket: Int(usablePt.rounded())
+            )
+
+            if signature != lastBuiltSignature {
+                lastBuiltSignature = signature
+                rebuildBookcaseGeometry(
+                    model: model,
+                    usablePt: usablePt,
+                    dark: dark
+                )
+                updateScrollContentSize(viewportSize: viewportSize)
+                performInitialScrollIfNeeded(model: model, viewportSize: viewportSize)
+            } else {
+                updateScrollContentSize(viewportSize: viewportSize)
+            }
+
+            // 4. Instant O(1) toggle for extracted book (leaves real 3D shadowed empty slot!)
+            for (id, entity) in bookEntities {
+                let visible = (id != focusedBookID)
+                if entity.isEnabled != visible {
+                    entity.isEnabled = visible
+                }
+            }
+            if let ribbonEntity {
+                ribbonEntity.isEnabled = (model.lastReadBook?.id != focusedBookID)
+            }
+
+            // 5. Handle search-locate or new-import scroll + highlight auto-dismiss
+            if let highlight = model.highlightedBook, highlight.token != lastHighlightToken {
+                lastHighlightToken = highlight.token
+                scrollToBook(highlight.bookID, viewportSize: viewportSize, animated: !reduceMotion)
+                scheduleHighlightDismiss(model: model, token: highlight.token)
+            }
+
+            // Trigger lazy cover color sampling for visible books
+            for book in model.books {
+                if model.cover(for: book) == nil {
+                    Task { @MainActor in
+                        await model.loadCover(for: book)
+                    }
+                }
+            }
+        }
+
+        // MARK: - Lighting & Atmosphere
+
+        private func applyAtmosphere(in arView: ARView, dark: Bool) {
+            arView.environment.background = .color(
+                dark
+                    ? UIColor(red: 0.10, green: 0.08, blue: 0.06, alpha: 1)
+                    : UIColor(red: 0.62, green: 0.50, blue: 0.37, alpha: 1)
+            )
+
+            if dark {
+                // Evening Walnut Private Study: warm amber overhead lamp
+                sunLightEntity.light.color = UIColor(red: 1.0, green: 0.85, blue: 0.65, alpha: 1)
+                sunLightEntity.light.intensity = 1550
+                sunLightEntity.orientation = simd_quatf(angle: -.pi * 0.22, axis: [1, 0, 0])
+                    * simd_quatf(angle: -.pi * 0.14, axis: [0, 1, 0])
+
+                fillLightEntity.light.color = UIColor(red: 0.94, green: 0.86, blue: 0.76, alpha: 1)
+                fillLightEntity.light.intensity = 340
+                fillLightEntity.orientation = simd_quatf(angle: .pi * 0.08, axis: [1, 0, 0])
+                    * simd_quatf(angle: .pi * 0.16, axis: [0, 1, 0])
+            } else {
+                // Afternoon Warm Oak Study: diagonal sunlit window beam from upper-left-front
+                sunLightEntity.light.color = UIColor(red: 1.0, green: 0.95, blue: 0.87, alpha: 1)
+                sunLightEntity.light.intensity = 2200
+                sunLightEntity.orientation = simd_quatf(angle: -.pi * 0.19, axis: [1, 0, 0])
+                    * simd_quatf(angle: .pi * 0.17, axis: [0, 1, 0])
+
+                fillLightEntity.light.color = UIColor(red: 0.98, green: 0.95, blue: 0.90, alpha: 1)
+                fillLightEntity.light.intensity = 520
+                fillLightEntity.orientation = simd_quatf(angle: .pi * 0.06, axis: [1, 0, 0])
+                    * simd_quatf(angle: -.pi * 0.18, axis: [0, 1, 0])
+            }
+
+            iblLoadTask?.cancel()
+            iblLoadTask = Task { @MainActor [weak arView] in
+                guard let arView else { return }
+                if let env = await BookcasePBRTextures.studyIBL(dark: dark) {
+                    guard !Task.isCancelled else { return }
+                    arView.environment.lighting.resource = env
+                    arView.environment.lighting.intensityExponent = dark ? 0.55 : 0.95
+                }
+            }
+        }
+
+        // MARK: - Camera Framing & 1:1 Native Scroll Sync
+
+        private func updateCameraFraming(viewportSize: CGSize) {
+            let aspect = Float(viewportSize.height / max(1, viewportSize.width))
+            let halfVFOV = (verticalFOVDegrees * .pi / 180) * 0.5
+            let tanHalfV = tan(halfVFOV)
+            let tanHalfH = tanHalfV / aspect
+
+            // Fit the full cabinet width (including left/right stiles) cleanly across the screen width
+            let halfCabinetW = totalCabinetWidth * 0.5
+            cameraDistanceFromFront = halfCabinetW / max(0.05, tanHalfH)
+
+            let visibleHeightMeters = 2.0 * cameraDistanceFromFront * tanHalfV
+            ptsPerMeter = viewportSize.height / CGFloat(visibleHeightMeters)
+
+            // Position initial camera Y so the top cabinet crown sits right behind the top safe area
+            initialCameraY = -(visibleHeightMeters * 0.5)
+            cameraEntity.position.x = 0
+            cameraEntity.position.z = plankFrontZ + cameraDistanceFromFront
+            syncCameraToScrollOffset()
+        }
+
+        private func updateScrollContentSize(viewportSize: CGSize) {
+            guard let host else { return }
+            let cabinetTotalMeters = topCrownHeight + Float(displayedTierCount) * tierStep + 0.11
+            let contentHeightPt = max(
+                viewportSize.height + 1,
+                CGFloat(cabinetTotalMeters) * ptsPerMeter
+            )
+            if abs(host.scrollView.contentSize.height - contentHeightPt) > 1 ||
+               abs(host.scrollView.contentSize.width - viewportSize.width) > 1 {
+                host.scrollView.contentSize = CGSize(width: viewportSize.width, height: contentHeightPt)
+            }
+            syncCameraToScrollOffset()
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            syncCameraToScrollOffset()
+        }
+
+        private func syncCameraToScrollOffset() {
+            guard let host else { return }
+            let offsetY = host.scrollView.contentOffset.y
+            let scrollMeters = Float(offsetY / max(1, ptsPerMeter))
+            let camY = initialCameraY - scrollMeters
+            cameraEntity.position.y = camY
+            // Keep directional sun shadow frustum centered around visible shelves
+            sunLightEntity.position = SIMD3(0, camY + 0.35, plankFrontZ + 0.9)
+        }
+
+        // MARK: - 3D Bookcase Geometry Construction
+
+        private func rebuildBookcaseGeometry(
+            model: LibraryModel,
+            usablePt: Double,
+            dark: Bool
+        ) {
+            bookcaseEntity.children.removeAll()
+            bookEntities.removeAll()
+            bookBoundsLocal.removeAll()
+            ribbonEntity = nil
+            highlightMarkerEntity = nil
+
+            let wood = BookcasePBRTextures.woodMaterials(dark: dark)
+            let rows = model.bookcaseLayout.rows
+            let lookup = model.booksByID
+            let lastReadID = model.lastReadBook?.id
+            let highlightedID = model.highlightedBook?.bookID
+
+            // Always render at least 3 full wooden tiers so the screen is a complete study bookcase
+            displayedTierCount = max(3, rows.count)
+            let cabinetHeight = topCrownHeight + Float(displayedTierCount) * tierStep + 0.14
+            let backZ = plankFrontZ - cabinetDepth
+
+            // 1. Top Cabinet Crown Rail
+            let crownMesh = MeshResource.generateBox(
+                size: [totalCabinetWidth, topCrownHeight, cabinetDepth],
+                cornerRadius: 0.001
+            )
+            let crown = ModelEntity(mesh: crownMesh, materials: [wood.plank])
+            crown.position = SIMD3(0, -topCrownHeight / 2, plankFrontZ - cabinetDepth / 2)
+            bookcaseEntity.addChild(crown)
+
+            // 2. Left & Right Continuous Outer Wooden Side Stiles
+            let stileMesh = MeshResource.generateBox(
+                size: [sideStileWidth, cabinetHeight, cabinetDepth + 0.004],
+                cornerRadius: 0.001
+            )
+            let leftStile = ModelEntity(mesh: stileMesh, materials: [wood.sideWall])
+            leftStile.position = SIMD3(
+                -innerWidthMeters / 2 - sideStileWidth / 2,
+                -cabinetHeight / 2,
+                plankFrontZ - cabinetDepth / 2 + 0.002
+            )
+            bookcaseEntity.addChild(leftStile)
+
+            let rightStile = ModelEntity(mesh: stileMesh, materials: [wood.sideWall])
+            rightStile.position = SIMD3(
+                innerWidthMeters / 2 + sideStileWidth / 2,
+                -cabinetHeight / 2,
+                plankFrontZ - cabinetDepth / 2 + 0.002
+            )
+            bookcaseEntity.addChild(rightStile)
+
+            // 3. Per-tier Recessed Wood Cavity + Horizontal Shelf Plank + 0pt Tightly Packed 3D Books
+            let backboardMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, height: compartmentHeight + 0.004)
+            let plankMesh = MeshResource.generateBox(
+                size: [innerWidthMeters + 0.004, plankThickness, cabinetDepth],
+                cornerRadius: 0.0014
+            )
+            let bookCenterZ = plankFrontZ - bookInsetFromFrontLip - BookSpine3DAssets.bookDepthMeters / 2
+
+            for rowIdx in 0..<displayedTierCount {
+                let tierTopY = -topCrownHeight - Float(rowIdx) * tierStep
+                let floorTopY = tierTopY - compartmentHeight
+                let plankCenterY = floorTopY - plankThickness / 2
+
+                // Recessed cabinet backboard with baked shelf-cavity AO
+                let backboard = ModelEntity(mesh: backboardMesh, materials: [wood.backboard])
+                backboard.position = SIMD3(0, tierTopY - compartmentHeight / 2, backZ + 0.002)
+                bookcaseEntity.addChild(backboard)
+
+                // Solid beveled horizontal oak/walnut shelf floor plank
+                let plank = ModelEntity(mesh: plankMesh, materials: [wood.plank])
+                plank.position = SIMD3(0, plankCenterY, plankFrontZ - cabinetDepth / 2)
+                bookcaseEntity.addChild(plank)
+
+                guard rows.indices.contains(rowIdx) else { continue }
+                let rowBooks = rows[rowIdx].compactMap { lookup[$0] }
+                guard !rowBooks.isEmpty else { continue }
+
+                // Narrow-screen safety scale clamp if persisted row slightly exceeds inner width
+                let rawWidthPt = rowBooks.reduce(0.0) { $0 + BookSpineMetrics.width(for: $1) }
+                let maxBookSpanMeters = innerWidthMeters - 0.008
+                let rawSpanMeters = Float(rawWidthPt) * BookSpine3DAssets.ptToMeters
+                let fitScale: Float = rawSpanMeters > maxBookSpanMeters && rawSpanMeters > 0
+                    ? (maxBookSpanMeters / rawSpanMeters)
+                    : 1.0
+
+                // Pack books 0mm tightly from left inner stile rightward, resting 100% FLUSH on floorTopY!
+                var cursorX = -innerWidthMeters / 2 + 0.004
+                for book in rowBooks {
+                    let w = Float(BookSpineMetrics.width(for: book)) * BookSpine3DAssets.ptToMeters * fitScale
+                    let h = Float(BookSpineMetrics.height(for: book)) * BookSpine3DAssets.ptToMeters
+                    let entity = BookSpine3DAssets.makeBookEntity(
+                        book: book,
+                        widthMeters: w,
+                        heightMeters: h,
+                        sampledCoverColor: model.spineColor(for: book),
+                        progress: model.progress(for: book) ?? 0,
+                        dark: dark
+                    )
+                    let centerX = cursorX + w / 2
+                    // 100% gravity-obeying: bottom rests flush at `floorTopY`, ZERO floating!
+                    entity.position = SIMD3(centerX, floorTopY, bookCenterZ)
+                    bookcaseEntity.addChild(entity)
+                    bookEntities[book.id] = entity
+                    bookBoundsLocal[book.id] = (w, h)
+
+                    // Last-read book: draped 3D silk ribbon bookmark flowing over oak plank lip!
+                    if book.id == lastReadID,
+                       let ribbon = BookSpine3DAssets.makeDrapedSilkRibbonEntity(
+                           bookHeight: h,
+                           plankFrontZ: plankFrontZ - bookCenterZ,
+                           plankThickness: plankThickness,
+                           dark: dark
+                       ) {
+                        ribbon.position = SIMD3(centerX, floorTopY, bookCenterZ)
+                        bookcaseEntity.addChild(ribbon)
+                        ribbonEntity = ribbon
+                    }
+
+                    // Search-located / newly imported indicator arrow perched right above top crown
+                    if book.id == highlightedID {
+                        let marker = makeHighlightArrowEntity(dark: dark)
+                        marker.position = SIMD3(centerX, floorTopY + h + 0.011, plankFrontZ - 0.014)
+                        bookcaseEntity.addChild(marker)
+                        highlightMarkerEntity = marker
+                    }
+
+                    // 0.3mm micro-kiss contact (eliminates 2D card gaps!)
+                    cursorX += w + 0.0003
+                }
+
+                // Brushed brass L-shaped bookend holding partially filled shelves cleanly upright
+                let remainingMeters = (innerWidthMeters / 2 - 0.004) - cursorX
+                if remainingMeters >= 0.026 {
+                    let bookend = BookSpine3DAssets.makeBrassBookendEntity()
+                    bookend.position = SIMD3(cursorX + 0.0006, floorTopY, bookCenterZ + 0.004)
+                    bookcaseEntity.addChild(bookend)
+                }
+            }
+
+            // Subtle lower skirting backboard below last shelf so bottom scroll rubber-band looks finished
+            let skirtH: Float = 0.16
+            let skirtMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, height: skirtH)
+            let skirt = ModelEntity(mesh: skirtMesh, materials: [wood.backboard])
+            let bottomPlankY = -topCrownHeight - Float(displayedTierCount) * tierStep
+            skirt.position = SIMD3(0, bottomPlankY - skirtH / 2, backZ + 0.002)
+            bookcaseEntity.addChild(skirt)
+        }
+
+        private func makeHighlightArrowEntity(dark: Bool) -> ModelEntity {
+            let mesh = MeshResource.generateCone(height: 0.011, radius: 0.006)
+            var mat = UnlitMaterial()
+            mat.color = .init(tint: dark
+                ? UIColor(red: 0.94, green: 0.87, blue: 0.74, alpha: 1)
+                : UIColor(red: 0.14, green: 0.29, blue: 0.35, alpha: 1)
+            )
+            let cone = ModelEntity(mesh: mesh, materials: [mat])
+            // Point downward toward the book top crown
+            cone.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])
+            return cone
+        }
+
+        // MARK: - Raycast Tap Selection & Screen Projection
+
+        @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, let host else { return }
+            let point = recognizer.location(in: host.arView)
+            guard let hitEntity = host.arView.entity(at: point) else { return }
+
+            guard let bookID = resolveBookID(from: hitEntity),
+                  let book = currentBooksByID[bookID]
+            else { return }
+
+            let projectedRect = projectBookRect(bookID: bookID, in: host.arView, fallbackCenter: point)
+            onSelectBook(book, projectedRect)
+        }
+
+        private func resolveBookID(from entity: Entity) -> BookID? {
+            var cursor: Entity? = entity
+            while let node = cursor {
+                if node.name.hasPrefix("book:") {
+                    let raw = String(node.name.dropFirst("book:".count))
+                    if let uuid = UUID(uuidString: raw) {
+                        return BookID(rawValue: uuid)
+                    }
+                }
+                cursor = node.parent
+            }
+            return nil
+        }
+
+        private func projectBookRect(bookID: BookID, in arView: ARView, fallbackCenter: CGPoint) -> CGRect {
+            guard let entity = bookEntities[bookID],
+                  let dims = bookBoundsLocal[bookID]
+            else {
+                return CGRect(x: fallbackCenter.x - 20, y: fallbackCenter.y - 90, width: 40, height: 180)
+            }
+            let pos = entity.position(relativeTo: nil)
+            let frontZ = pos.z + BookSpine3DAssets.bookDepthMeters / 2
+            let topLeft = arView.project(SIMD3(pos.x - dims.width / 2, pos.y + dims.height, frontZ))
+            let bottomRight = arView.project(SIMD3(pos.x + dims.width / 2, pos.y, frontZ))
+            if let tl = topLeft, let br = bottomRight {
+                return CGRect(
+                    x: min(tl.x, br.x),
+                    y: min(tl.y, br.y),
+                    width: max(24, abs(br.x - tl.x)),
+                    height: max(80, abs(br.y - tl.y))
+                )
+            }
+            return CGRect(x: fallbackCenter.x - 20, y: fallbackCenter.y - 90, width: 40, height: 180)
+        }
+
+        // MARK: - Programmatic Scrolling (Initial Last-Read & Search/Import Locate)
+
+        private func performInitialScrollIfNeeded(model: LibraryModel, viewportSize: CGSize) {
+            guard !hasPerformedInitialScroll, !model.bookcaseLayout.rows.isEmpty else { return }
+            hasPerformedInitialScroll = true
+
+            if let highlight = model.highlightedBook {
+                lastHighlightToken = highlight.token
+                scrollToBook(highlight.bookID, viewportSize: viewportSize, animated: false)
+                scheduleHighlightDismiss(model: model, token: highlight.token)
+                return
+            }
+
+            if let lastRead = model.lastReadBook,
+               let row = model.rowIndex(for: lastRead.id),
+               row >= 2 {
+                scrollToRow(row, viewportSize: viewportSize, animated: false)
+            }
+        }
+
+        private func scrollToBook(_ bookID: BookID, viewportSize: CGSize, animated: Bool) {
+            guard let row = currentLayout.rowIndex(of: bookID) else { return }
+            scrollToRow(row, viewportSize: viewportSize, animated: animated)
+            if let title = currentBooksByID[bookID]?.title {
+                UIAccessibility.post(
+                    notification: .announcement,
+                    argument: "已定位到第 \(row + 1) 层的《\(title)》"
+                )
+            }
+        }
+
+        private func scrollToRow(_ rowIndex: Int, viewportSize: CGSize, animated: Bool) {
+            guard let host else { return }
+            let rowCenterY = -topCrownHeight - (Float(rowIndex) + 0.5) * tierStep
+            let desiredScrollMeters = initialCameraY - rowCenterY
+            let maxOffset = max(0, host.scrollView.contentSize.height - viewportSize.height)
+            let targetOffsetY = min(maxOffset, max(0, CGFloat(desiredScrollMeters) * ptsPerMeter))
+            host.scrollView.setContentOffset(CGPoint(x: 0, y: targetOffsetY), animated: animated)
+        }
+
+        private func scheduleHighlightDismiss(model: LibraryModel, token: UUID) {
+            highlightClearTask?.cancel()
+            highlightClearTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(4.5))
+                guard !Task.isCancelled, model.highlightedBook?.token == token else { return }
+                model.clearHighlight()
+            }
+        }
+    }
+}
+
+/// Container hosting the non-AR `ARView` underneath a transparent native `UIScrollView`
+/// so vertical scrolling enjoys 100% native iOS inertia and rubber-banding synced 1:1 to 3D.
+final class Bookcase3DHostView: UIView {
+    let arView: ARView
+    let scrollView: UIScrollView
+
+    override init(frame: CGRect) {
+        arView = ARView(frame: frame, cameraMode: .nonAR, automaticallyConfigureSession: false)
+        scrollView = UIScrollView(frame: frame)
+        super.init(frame: frame)
+
+        arView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(arView)
+
+        scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        scrollView.backgroundColor = .clear
+        scrollView.alwaysBounceVertical = true
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        addSubview(scrollView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}

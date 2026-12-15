@@ -202,27 +202,47 @@ struct LibraryView: View {
             ZStack {
                 if isSearching {
                     searchResults(model)
+                        .padding(.top, proxy.safeAreaInsets.top)
                 } else {
-                    LibraryBookcaseView(
+                    Bookcase3DSceneView(
                         model: model,
                         focusedBookID: focusedSelection?.book.id,
-                        pendingReflectionBookID: nextActionModel.pendingReflection?.book.id,
                         viewportSize: proxy.size,
                         onSelectBook: { book, frame in
+                            model.clearHighlight()
                             focusedSelection = FocusedBookSelection(book: book, sourceFrame: frame)
-                        },
-                        onRequestMoveSheet: { book in
-                            bookToMove = book
-                        },
-                        onRequestDelete: { book in
-                            model.pendingDeletion = book
-                        },
-                        onPresentPendingReflection: presentReflection
+                        }
                     )
                     .scaleEffect(1 - 0.04 * focusProgress)
                     .blur(radius: focusProgress > 0.005 ? 16 * focusProgress : 0)
                     .allowsHitTesting(focusedSelection == nil)
                     .accessibilityHidden(focusedSelection != nil)
+
+                    if let pending = nextActionModel.pendingReflection,
+                       focusedSelection == nil {
+                        VStack {
+                            Spacer()
+                            Button(action: presentReflection) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "square.and.pencil")
+                                        .font(.caption.weight(.medium))
+                                    Text("记下《\(pending.book.title)》刚才的想法")
+                                        .font(.system(size: 13, weight: .regular))
+                                        .lineLimit(1)
+                                    Image(systemName: "arrow.right")
+                                        .font(.caption2.weight(.medium))
+                                }
+                                .foregroundStyle(ElsepageColor.textPrimary)
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: ElsepageSpacing.touchTarget)
+                                .elsepageFloatingGlass(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.bottom, 108)
+                        }
+                        .opacity(Double(max(0, 1 - focusProgress)))
+                        .allowsHitTesting(focusProgress < 0.05)
+                    }
                 }
 
                 if let focused = focusedSelection {
@@ -262,6 +282,7 @@ struct LibraryView: View {
                 lastViewportWidth = Double(newWidth)
             }
         }
+        .ignoresSafeArea()
     }
 
     // MARK: - Search Results (Locates Book Directly on the Bookcase)
