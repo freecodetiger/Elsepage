@@ -30,6 +30,9 @@ final class LibraryModel {
     let makePolishService: (@MainActor () async -> TranscriptPolishService?)?
 
     private(set) var books: [Book] = []
+    /// Becomes true after the initial `reload()` completes so the library never flashes
+    /// an empty-state placeholder over the mahogany backdrop during cold startup.
+    private(set) var hasLoaded = false
     private(set) var bookcaseLayout: BookcaseLayout = BookcaseLayout()
     private(set) var spineAppearances: [BookID: BookSpineAppearance] = [:]
     /// Cover-derived heritage color swatch per book (`@Observable` tracked & persisted
@@ -107,6 +110,7 @@ final class LibraryModel {
             }
         }
         catch { errorMessage = error.localizedDescription }
+        hasLoaded = true
         // Card statistics are optional presentation data (like covers): a
         // failed stats load keeps the previous values instead of failing the
         // whole reload.

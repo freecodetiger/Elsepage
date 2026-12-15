@@ -77,8 +77,38 @@ enum BookShadowSprites {
     static let lightContactPillow: UIImage = makeEllipse(w: 128, h: 32, r: 26, g: 21, b: 15, peakAlpha: 0.25, power: 2.2)
     static let darkContactPillow: UIImage = makeEllipse(w: 128, h: 32, r: 0, g: 0, b: 0, peakAlpha: 0.50, power: 2.2)
 
+    /// Pre-baked soft rectangular drop-shadow behind the pulled-out focused book cover,
+    /// eliminating expensive CoreAnimation dynamic `.shadow(radius: 22)` during 3D flips.
+    static let lightCoverFloatShadow: UIImage = makeRoundedRectShadow(w: 128, h: 176, inset: 22, peakAlpha: 0.24)
+    static let darkCoverFloatShadow: UIImage = makeRoundedRectShadow(w: 128, h: 176, inset: 22, peakAlpha: 0.52)
+
     static func ambientPool(dark: Bool) -> UIImage { dark ? darkAmbientPool : lightAmbientPool }
     static func contactPillow(dark: Bool) -> UIImage { dark ? darkContactPillow : lightContactPillow }
+    static func coverFloatShadow(dark: Bool) -> UIImage { dark ? darkCoverFloatShadow : lightCoverFloatShadow }
+
+    private static func makeRoundedRectShadow(w: Int, h: Int, inset: Double, peakAlpha: Double) -> UIImage {
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        let halfW = Double(w) * 0.5 - inset
+        let halfH = Double(h) * 0.5 - inset
+        let cx = Double(w) * 0.5
+        let cy = Double(h) * 0.5
+        for y in 0..<h {
+            let dy = max(0.0, abs(Double(y) + 0.5 - cy) - halfH)
+            for x in 0..<w {
+                let dx = max(0.0, abs(Double(x) + 0.5 - cx) - halfW)
+                let dist = hypot(dx, dy)
+                let t = min(1.0, dist / max(1.0, inset))
+                let falloff = t >= 1.0 ? 0.0 : pow(cos(t * .pi * 0.5), 2.1)
+                let a = falloff * peakAlpha
+                let offset = (y * w + x) * 4
+                bytes[offset] = 0
+                bytes[offset + 1] = 0
+                bytes[offset + 2] = 0
+                bytes[offset + 3] = UInt8(min(255, 255.0 * a))
+            }
+        }
+        return BookPaperGrain.makeImage(bytes: bytes, width: w, height: h, scale: 2)
+    }
 
     /// Smooth cosine-feathered elliptical shadow with zero sharp edges anywhere.
     private static func makeEllipse(

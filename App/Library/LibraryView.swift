@@ -65,7 +65,12 @@ struct LibraryView: View {
             ZStack {
                 ShelfWoodPalette.bookcaseWall(dark: isDark).ignoresSafeArea()
                 if model.books.isEmpty {
-                    emptyLibrary
+                    if model.hasLoaded {
+                        ZStack {
+                            ElsepageColor.canvas.ignoresSafeArea()
+                            emptyLibrary
+                        }
+                    }
                 } else {
                     bookcaseStage
                 }
@@ -238,7 +243,6 @@ struct LibraryView: View {
                         progressSnapshot: model.readingProgress,
                         highlightToken: model.highlightedBook?.token,
                         focusedBookID: focusedSelection?.book.id,
-                        focusProgress: focusProgress,
                         viewportSize: fullScreenSize,
                         onSelectBook: { book, frame in
                             model.clearHighlight()
@@ -253,6 +257,17 @@ struct LibraryView: View {
                     .ignoresSafeArea()
                     .allowsHitTesting(focusedSelection == nil)
                     .accessibilityHidden(focusedSelection != nil)
+
+                    // Pre-warmed fixed-radius GPU blur + soft scrim: purely alpha-blended by
+                    // CoreAnimation at 120Hz (zero variable-radius blur recomputes & zero first-tap hitch!).
+                    ZStack {
+                        PersistentFocusBlurBackdrop(isDark: isDark)
+                            .opacity(Double(focusProgress) * 0.90)
+                        ShelfWoodPalette.focusScrim(dark: isDark)
+                            .opacity(Double(focusProgress))
+                    }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
 
                     if let pending = nextActionModel.pendingReflection,
                        focusedSelection == nil {

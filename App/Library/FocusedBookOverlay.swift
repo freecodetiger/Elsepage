@@ -78,23 +78,19 @@ struct FocusedBookOverlay: View {
         let tiltDegrees: Double = reduceMotion ? 0 : Double(dismissRatio * 8)
 
         ZStack {
-            // Hardware-accelerated continuous optical blur + soft scrim over the live 3D bookcase
-            // (zero SwiftUI `.blur` layer teardown jumps on Metal ARView!)
-            ZStack {
-                OpticalBlurBackdrop(intensity: focusProgress, isDark: isDark)
-                ShelfWoodPalette.focusScrim(dark: isDark)
-                    .opacity(Double(focusProgress))
-            }
-            .ignoresSafeArea()
-            .contentShape(Rectangle())
-            .onTapGesture {
-                dismissAnimated()
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("放回书架")
-            .accessibilityHint("轻点把《\(book.title)》放回书架原位")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { dismissAnimated() }
+            // Transparent tap-to-return-to-shelf backdrop (the pre-warmed fixed-radius
+            // GPU blur & tint layer sits persistently in `LibraryView.bookcaseStage`).
+            Color.clear
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    dismissAnimated()
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("放回书架")
+                .accessibilityHint("轻点把《\(book.title)》放回书架原位")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { dismissAnimated() }
 
             // Focused book + clean CJK metadata card
             VStack(spacing: 0) {
@@ -172,17 +168,18 @@ struct FocusedBookOverlay: View {
                 .opacity(presented ? Double(0.95 - dismissRatio * 0.6) : 0)
                 .allowsHitTesting(false)
 
+            // Pre-baked soft rectangular drop-shadow sprite (zero offscreen `.shadow(radius:)` cost!)
+            Image(uiImage: BookShadowSprites.coverFloatShadow(dark: isDark))
+                .resizable()
+                .frame(width: coverWidth + 56, height: coverHeight + 56)
+                .offset(y: 12)
+                .allowsHitTesting(false)
+
             Image(uiImage: baked)
                 .resizable()
                 .interpolation(.high)
                 .frame(width: coverWidth, height: coverHeight)
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .shadow(
-                    color: Color.black.opacity(isDark ? 0.55 : 0.20),
-                    radius: 22,
-                    x: 0,
-                    y: 14
-                )
                 .modifier(ZoomSource(id: book.id, namespace: namespace, active: presented, cornerRadius: cornerRadius))
                 .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .onTapGesture {
@@ -349,82 +346,32 @@ struct FocusedBookOverlay: View {
     }
 }
 
-/// Hardware-accelerated continuous `UIVisualEffectView` blur driven by SwiftUI's
-/// `Animatable` interpolation. Composites cleanly over a live Metal `ARView` with
-/// zero 1-frame filter teardown flashes when opening or dismissing a book.
-private struct OpticalBlurBackdrop: View, @MainActor Animatable {
-    var intensity: CGFloat
+/// Pre-warmed fixed-radius hardware `UIVisualEffectView` backdrop.
+/// Kept persistently mounted underneath `FocusedBookOverlay` and faded purely via
+/// GPU `.opacity(...)` so opening/closing a book triggers ZERO variable-radius blur
+/// shader recomputes and ZERO cold pipeline compilation hitches.
+struct PersistentFocusBlurBackdrop: UIViewRepresentable {
     let isDark: Bool
-
-    var animatableData: CGFloat {
-        get { intensity }
-        set { intensity = newValue }
-    }
-
-    var body: some View {
-        OpticalBlurRepresentable(intensity: intensity, isDark: isDark)
-    }
-}
-
-private struct OpticalBlurRepresentable: UIViewRepresentable {
-    let intensity: CGFloat
-    let isDark: Bool
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
 
     func makeUIView(context: Context) -> UIVisualEffectView {
-        let view = UIVisualEffectView(effect: nil)
+        let style: UIBlurEffect.Style = isDark ? .systemThinMaterialDark : .systemThinMaterialLight
+        let view = UIVisualEffectView(effect: UIBlurEffect(style: style))
         view.isUserInteractionEnabled = false
-        context.coordinator.configure(view: view, isDark: isDark)
-        context.coordinator.setIntensity(intensity)
         return view
     }
 
     func updateUIView(_ uiView: UIVisualEffectView, context: Context) {
-        Perf.shared.noteFrameBurstBlurUpdate()
-        Perf.shared.timed(.shelfFocusBlurUpdate) {
-            context.coordinator.configure(view: uiView, isDark: isDark)
-            context.coordinator.setIntensity(intensity)
+        let desiredStyle: UIBlurEffect.Style = isDark ? .systemThinMaterialDark : .systemThinMaterialLight
+        if context.coordinator.lastDark != isDark {
+            context.coordinator.lastDark = isDark
+            uiView.effect = UIBlurEffect(style: desiredStyle)
         }
     }
 
-    static func dismantleUIView(_ uiView: UIVisualEffectView, coordinator: Coordinator) {
-        coordinator.teardown()
-    }
+    func makeCoordinator() -> Coordinator { Coordinator(lastDark: isDark) }
 
-    @MainActor
     final class Coordinator {
-        private var animator: UIViewPropertyAnimator?
-        private var configuredDark: Bool?
-
-        func configure(view: UIVisualEffectView, isDark: Bool) {
-            guard configuredDark != isDark || animator == nil else { return }
-            Perf.shared.timed(.shelfFocusBlurSetup) {
-                teardown()
-                configuredDark = isDark
-                view.effect = nil
-                let style: UIBlurEffect.Style = isDark ? .systemThinMaterialDark : .systemThinMaterialLight
-                let anim = UIViewPropertyAnimator(duration: 1.0, curve: .linear) { [weak view] in
-                    view?.effect = UIBlurEffect(style: style)
-                }
-                anim.pausesOnCompletion = true
-                animator = anim
-            }
-        }
-
-        func setIntensity(_ value: CGFloat) {
-            let clamped = min(1, max(0, value))
-            // Keep blur creamy & photographic (~52% of full material) so the mahogany
-            // cabinet and colorful book spines stay recognizable in soft bokeh behind.
-            animator?.fractionComplete = clamped * 0.52
-        }
-
-        func teardown() {
-            animator?.stopAnimation(true)
-            animator?.finishAnimation(at: .current)
-            animator = nil
-        }
+        var lastDark: Bool
+        init(lastDark: Bool) { self.lastDark = lastDark }
     }
 }
