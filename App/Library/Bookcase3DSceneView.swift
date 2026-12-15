@@ -55,6 +55,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         private var lampSpotEntity = SpotLight()
 
         private var bookEntities: [BookID: Entity] = [:]
+        private var bookShadowEntities: [BookID: Entity] = [:]
         private var bookBoundsLocal: [BookID: (width: Float, height: Float)] = [:]
         private var ribbonEntity: Entity?
         private var highlightMarkerEntity: Entity?
@@ -201,11 +202,14 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 updateScrollContentSize(viewportSize: viewportSize)
             }
 
-            // 4. Instant O(1) toggle for extracted book (leaves real 3D shadowed empty slot!)
+            // 4. Instant O(1) toggle for extracted book + its floor contact shadow (leaves real 3D empty slot!)
             for (id, entity) in bookEntities {
                 let visible = (id != focusedBookID)
                 if entity.isEnabled != visible {
                     entity.isEnabled = visible
+                }
+                if let shadow = bookShadowEntities[id], shadow.isEnabled != visible {
+                    shadow.isEnabled = visible
                 }
             }
             if let ribbonEntity {
@@ -354,6 +358,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         ) {
             bookcaseEntity.children.removeAll()
             bookEntities.removeAll()
+            bookShadowEntities.removeAll()
             bookBoundsLocal.removeAll()
             ribbonEntity = nil
             highlightMarkerEntity = nil
@@ -370,22 +375,26 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             let backZ = plankFrontZ - cabinetDepth
             let tileM = BookcasePBRTextures.woodTileMeters
 
-            // 1. Top Cabinet Crown Rail (true metric UVs -> zero grain stretching!)
+            // 1. Top Cabinet Crown Rail (front + shadowed underside)
             let crownSize = SIMD3<Float>(totalCabinetWidth, topCrownHeight, cabinetDepth)
             let crownMesh = makeMetricUVBoxMesh(size: crownSize, tileMeters: tileM)
                 ?? MeshResource.generateBox(size: crownSize)
-            let crown = ModelEntity(mesh: crownMesh, materials: [wood.plank])
+            let crown = ModelEntity(mesh: crownMesh, materials: [wood.plankFront])
             crown.position = SIMD3(0, -topCrownHeight / 2, plankFrontZ - cabinetDepth / 2)
             bookcaseEntity.addChild(crown)
 
+            let undersidePlaneMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, depth: cabinetDepth)
+            let crownUnderside = ModelEntity(mesh: undersidePlaneMesh, materials: [wood.plankUnderside])
+            crownUnderside.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])
+            crownUnderside.position = SIMD3(0, -topCrownHeight - 0.0004, plankFrontZ - cabinetDepth / 2)
+            bookcaseEntity.addChild(crownUnderside)
+
             // 2. Left & Right Single Continuous Seamless Vertical-Grain Mahogany Side Stiles
-            //    World-space metric UVs guarantee identical millimeter grain density on the
-            //    16mm front edge, 192mm inner side walls, and recessed backboard!
             let stileSize = SIMD3<Float>(sideStileWidth, totalStileHeight, cabinetDepth + 0.004)
             let stileMesh = makeMetricUVBoxMesh(size: stileSize, tileMeters: tileM)
                 ?? MeshResource.generateBox(size: stileSize)
             for sideSign: Float in [-1, 1] {
-                let stile = ModelEntity(mesh: stileMesh, materials: [wood.sideWall])
+                let stile = ModelEntity(mesh: stileMesh, materials: [wood.sideStileFront])
                 stile.position = SIMD3(
                     sideSign * (innerWidthMeters / 2 + sideStileWidth / 2),
                     -totalStileHeight / 2,
@@ -394,8 +403,10 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 bookcaseEntity.addChild(stile)
             }
 
-            // 3. Per-tier Recessed Wood Cavity + Horizontal Shelf Plank + 0pt Tightly Packed 3D Books
+            // 3. Per-tier Recessed Wood Cavity + Multi-Surface Plank + 0pt Tightly Packed 3D Books
             let backboardMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, height: compartmentHeight + 0.004)
+            let innerSideWallMesh = MeshResource.generatePlane(width: cabinetDepth, height: compartmentHeight + 0.004)
+            let shelfFloorMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, depth: cabinetDepth)
             let plankSize = SIMD3<Float>(innerWidthMeters + 0.004, plankThickness, cabinetDepth)
             let plankMesh = makeMetricUVBoxMesh(size: plankSize, tileMeters: tileM)
                 ?? MeshResource.generateBox(size: plankSize)
@@ -405,16 +416,38 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 let tierTopY = -topCrownHeight - Float(rowIdx) * tierStep
                 let floorTopY = tierTopY - compartmentHeight
                 let plankCenterY = floorTopY - plankThickness / 2
+                let midY = tierTopY - compartmentHeight / 2
 
-                // Recessed cabinet backboard with baked shelf-cavity AO
+                // Recessed vertical real-mahogany backboard (identical grain scale to side walls!)
                 let backboard = ModelEntity(mesh: backboardMesh, materials: [wood.backboard])
-                backboard.position = SIMD3(0, tierTopY - compartmentHeight / 2, backZ + 0.002)
+                backboard.position = SIMD3(0, midY, backZ + 0.002)
                 bookcaseEntity.addChild(backboard)
 
-                // Solid beveled horizontal oak/walnut shelf floor plank
-                let plank = ModelEntity(mesh: plankMesh, materials: [wood.plank])
+                // Dedicated recessed left & right inner side wall liners with baked front-to-back
+                // depth shadow & specular=0 — completely eliminates bright grey Fresnel glare!
+                let leftInnerWall = ModelEntity(mesh: innerSideWallMesh, materials: [wood.innerSideWallLeft])
+                leftInnerWall.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
+                leftInnerWall.position = SIMD3(-innerWidthMeters / 2 + 0.0005, midY, plankFrontZ - cabinetDepth / 2)
+                bookcaseEntity.addChild(leftInnerWall)
+
+                let rightInnerWall = ModelEntity(mesh: innerSideWallMesh, materials: [wood.innerSideWallRight])
+                rightInnerWall.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 1, 0])
+                rightInnerWall.position = SIMD3(innerWidthMeters / 2 - 0.0005, midY, plankFrontZ - cabinetDepth / 2)
+                bookcaseEntity.addChild(rightInnerWall)
+
+                // Solid mahogany plank core + depth-shaded shelf floor top + deeply shadowed underside
+                let plank = ModelEntity(mesh: plankMesh, materials: [wood.plankFront])
                 plank.position = SIMD3(0, plankCenterY, plankFrontZ - cabinetDepth / 2)
                 bookcaseEntity.addChild(plank)
+
+                let floorTop = ModelEntity(mesh: shelfFloorMesh, materials: [wood.shelfFloor])
+                floorTop.position = SIMD3(0, floorTopY + 0.0002, plankFrontZ - cabinetDepth / 2)
+                bookcaseEntity.addChild(floorTop)
+
+                let plankBottom = ModelEntity(mesh: undersidePlaneMesh, materials: [wood.plankUnderside])
+                plankBottom.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])
+                plankBottom.position = SIMD3(0, floorTopY - plankThickness - 0.0003, plankFrontZ - cabinetDepth / 2)
+                bookcaseEntity.addChild(plankBottom)
 
                 guard rows.indices.contains(rowIdx) else { continue }
                 let rowBooks = rows[rowIdx].compactMap { lookup[$0] }
@@ -428,11 +461,16 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                     ? (maxBookSpanMeters / rawSpanMeters)
                     : 1.0
 
-                // Pack books 0mm tightly from left inner stile rightward, resting 100% FLUSH on floorTopY!
+                // Pack books 0mm tightly from left inner wall rightward, resting 100% FLUSH on floorTopY
+                // with authentic ±2.8mm micro Z-axis depth stagger (zero laser-flat CG alignment!)
                 var cursorX = -innerWidthMeters / 2 + 0.004
                 for book in rowBooks {
                     let w = Float(BookSpineMetrics.width(for: book)) * BookSpine3DAssets.ptToMeters * fitScale
                     let h = Float(BookSpineMetrics.height(for: book)) * BookSpine3DAssets.ptToMeters
+                    let zUnit = Float(book.id.rawValue.uuid.4) / 255.0 - 0.5
+                    let zStagger = zUnit * 0.0056 // ±2.8 mm natural organic depth stagger
+                    let thisBookZ = bookCenterZ + zStagger
+
                     let entity = BookSpine3DAssets.makeBookEntity(
                         book: book,
                         widthMeters: w,
@@ -442,22 +480,30 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                         dark: dark
                     )
                     let centerX = cursorX + w / 2
-                    // 100% gravity-obeying: bottom rests flush at `floorTopY`, ZERO floating!
-                    entity.position = SIMD3(centerX, floorTopY, bookCenterZ)
+                    entity.position = SIMD3(centerX, floorTopY + 0.0003, thisBookZ)
                     bookcaseEntity.addChild(entity)
                     bookEntities[book.id] = entity
                     bookBoundsLocal[book.id] = (w, h)
 
-                    // Last-read book: draped 3D silk ribbon bookmark along the right edge margin (zero title overlap!)
+                    // Velvety soft floor contact shadow grounding every single book firmly on the mahogany plank
+                    let floorShadow = BookSpine3DAssets.makeFloorContactShadowEntity(
+                        width: w + 0.010,
+                        depth: BookSpine3DAssets.bookDepthMeters + 0.022
+                    )
+                    floorShadow.position = SIMD3(centerX, floorTopY + 0.0005, thisBookZ + 0.005)
+                    bookcaseEntity.addChild(floorShadow)
+                    bookShadowEntities[book.id] = floorShadow
+
+                    // Last-read book: draped 3D silk ribbon bookmark along right edge margin (zero title overlap!)
                     if book.id == lastReadID,
                        let ribbon = BookSpine3DAssets.makeDrapedSilkRibbonEntity(
                            bookWidth: w,
                            bookHeight: h,
-                           plankFrontZ: plankFrontZ - bookCenterZ,
+                           plankFrontZ: plankFrontZ - thisBookZ,
                            plankThickness: plankThickness,
                            dark: dark
                        ) {
-                        ribbon.position = SIMD3(centerX, floorTopY, bookCenterZ)
+                        ribbon.position = SIMD3(centerX, floorTopY + 0.0003, thisBookZ)
                         bookcaseEntity.addChild(ribbon)
                         ribbonEntity = ribbon
                     }
@@ -470,15 +516,14 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                         highlightMarkerEntity = marker
                     }
 
-                    // 0.3mm micro-kiss contact (eliminates 2D card gaps!)
                     cursorX += w + 0.0003
                 }
 
-                // Brushed brass L-shaped bookend holding partially filled shelves cleanly upright
+                // Antique dark brushed-bronze L-shaped bookend on partially filled shelves
                 let remainingMeters = (innerWidthMeters / 2 - 0.004) - cursorX
                 if remainingMeters >= 0.026 {
                     let bookend = BookSpine3DAssets.makeBrassBookendEntity()
-                    bookend.position = SIMD3(cursorX + 0.0006, floorTopY, bookCenterZ + 0.004)
+                    bookend.position = SIMD3(cursorX + 0.0006, floorTopY + 0.0003, bookCenterZ + 0.004)
                     bookcaseEntity.addChild(bookend)
                 }
             }

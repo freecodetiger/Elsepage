@@ -1,0 +1,5 @@
+Textures in this directory are derived from Poly Haven (https://polyhaven.com/textures):
+- `dark_wood` (CC0 1.0 Universal Public Domain Dedication)
+- `rough_linen` (CC0 1.0 Universal Public Domain Dedication)
+
+All assets are dedicated to the public domain under CC0 1.0 and require no attribution.

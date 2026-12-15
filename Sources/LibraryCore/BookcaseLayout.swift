@@ -62,8 +62,8 @@ public enum BookSpineTextOrientation: Equatable, Sendable {
 /// Deterministic physical geometry for books resting on the multi-tier wooden bookcase.
 /// Derived purely from existing `Book` metadata (`fileSize` and `id`) with zero schema changes.
 public enum BookSpineMetrics {
-    public static let minWidth: Double = 34
-    public static let maxWidth: Double = 48
+    public static let minWidth: Double = 29
+    public static let maxWidth: Double = 41
     public static let bookGap: Double = 2
     public static let heights: [Double] = [168, 175, 182, 189, 196]
     public static let compartmentHeight: Double = 214

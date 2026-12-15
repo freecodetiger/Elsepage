@@ -69,6 +69,8 @@ targets:
       - path: App
       - path: Resources/DebugBooks
         buildPhase: resources
+      - path: Resources/BookcaseTextures
+        buildPhase: resources
     dependencies:
       - package: ReadLoopCore
         product: LibraryCore

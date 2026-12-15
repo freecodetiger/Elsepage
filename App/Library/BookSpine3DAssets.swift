@@ -84,8 +84,8 @@ enum BookSpine3DAssets {
             if let microNormal = isCloth ? BookcasePBRTextures.clothNormalTexture() : BookcasePBRTextures.paperNormalTexture() {
                 spineMat.normal = .init(texture: .init(microNormal))
             }
-            spineMat.roughness = .init(floatLiteral: isCloth ? 0.88 : 0.94)
-            spineMat.specular = .init(floatLiteral: 0.14)
+            spineMat.roughness = .init(floatLiteral: isCloth ? 0.90 : 0.95)
+            spineMat.specular = .init(floatLiteral: 0.04)
             spineMat.metallic = .init(floatLiteral: 0.0)
 
             let spineEntity = ModelEntity(mesh: spineMesh, materials: [spineMat])
@@ -154,14 +154,15 @@ enum BookSpine3DAssets {
         let rightEdgeX = max(0.011, w * 0.40)
 
         let controlPoints: [SIMD3<Float>] = [
-            SIMD3(rightEdgeX - 0.0022, h - 0.0028, bookDepthMeters / 2 - 0.006),
-            SIMD3(rightEdgeX - 0.0008, h + 0.0018, zFront - 0.0015),
-            SIMD3(rightEdgeX,          h - 0.014,  zFront + 0.0006),
-            SIMD3(rightEdgeX + 0.0004, h * 0.50,   zFront + 0.0009),
-            SIMD3(rightEdgeX + 0.0006, 0.016,      zFront + 0.0022),
-            SIMD3(rightEdgeX + 0.0038, 0.0020,     zLip - 0.0028),
-            SIMD3(rightEdgeX + 0.0068, -0.0040,    zLip + 0.0012),
-            SIMD3(rightEdgeX + 0.0110, -plankThickness - 0.020, zLip + 0.0018),
+            SIMD3(rightEdgeX - 0.0022, h - 0.0026, bookDepthMeters / 2 - 0.006),
+            SIMD3(rightEdgeX - 0.0006, h + 0.0016, zFront - 0.0014),
+            SIMD3(rightEdgeX + 0.0002, h - 0.015,  zFront + 0.0005),
+            SIMD3(rightEdgeX + 0.0004, h * 0.48,   zFront + 0.0008),
+            SIMD3(rightEdgeX + 0.0008, 0.014,      zFront + 0.0020),
+            SIMD3(rightEdgeX + 0.0036, 0.0018,     zLip - 0.0025),
+            SIMD3(rightEdgeX + 0.0056, -0.0050,    zLip + 0.0014),
+            SIMD3(rightEdgeX + 0.0074, -plankThickness - 0.011, zLip + 0.0006),
+            SIMD3(rightEdgeX + 0.0066, -plankThickness - 0.022, zLip - 0.0010),
         ]
 
         // Subdivide with smooth Catmull-Rom / linear interpolation
@@ -265,7 +266,18 @@ enum BookSpine3DAssets {
         foot.position = SIMD3(footW / 2, plateThickness / 2, 0)
         root.addChild(foot)
 
+        // Grounding soft shadow right beneath the bronze bookend foot
+        let shadow = makeFloorContactShadowEntity(width: footW + 0.012, depth: depth + 0.018)
+        shadow.position = SIMD3(footW / 2, 0.0004, 0.004)
+        root.addChild(shadow)
+
         return root
+    }
+
+    /// Creates a velvety feathered floor contact shadow lying flat on the shelf floor (`+Y`).
+    static func makeFloorContactShadowEntity(width: Float, depth: Float) -> ModelEntity {
+        let mesh = MeshResource.generatePlane(width: width, depth: depth)
+        return ModelEntity(mesh: mesh, materials: [BookcasePBRTextures.bookContactShadowMaterial()])
     }
 
     // MARK: - Custom Curved Spine Mesh
@@ -532,11 +544,20 @@ enum BookSpine3DAssets {
                 cg.fill(CGRect(x: 5, y: size.height - 14, width: size.width - 10, height: 0.6))
             }
 
-            // 3. Subtle archival cloth/paper grain
-            cg.saveGState()
-            cg.setAlpha(0.32)
-            BookPaperGrain.tile.drawAsPattern(in: rect)
-            cg.restoreGState()
+            // 3. Real photographed woven linen bookcloth texture multiplied into the spine
+            //    (eliminates flat digital beige/color-block feel!)
+            if let linen = BookcasePBRTextures.linenGrainImage() {
+                cg.saveGState()
+                cg.setBlendMode(.multiply)
+                cg.setAlpha(0.76)
+                linen.draw(in: CGRect(x: 0, y: 0, width: max(size.width, 72), height: max(size.height, 220)))
+                cg.restoreGState()
+            } else {
+                cg.saveGState()
+                cg.setAlpha(0.32)
+                BookPaperGrain.tile.drawAsPattern(in: rect)
+                cg.restoreGState()
+            }
 
             // 4. Baked side crevice occlusion + subtle French hinge grooves (0pt tight contact realism!)
             let edgeColors: [CGColor] = [
@@ -606,10 +627,10 @@ enum BookSpine3DAssets {
             let tokens = tokenizeVertical(display)
             guard !tokens.isEmpty else { return }
 
-            let fontSize: CGFloat = spineWidth >= 40 ? 14.6 : 13.4
-            let opticalWeight = UIFont.Weight(rawValue: 0.08) // Slightly crisper than .regular under 3D PBR lighting
+            let fontSize: CGFloat = spineWidth >= 36 ? 13.6 : 12.4
+            let opticalWeight = UIFont.Weight(rawValue: 0.06)
             let font = UIFont.systemFont(ofSize: fontSize, weight: opticalWeight)
-            let compactFont = UIFont.systemFont(ofSize: max(10.0, fontSize - 2.2), weight: opticalWeight)
+            let compactFont = UIFont.systemFont(ofSize: max(9.6, fontSize - 2.0), weight: opticalWeight)
             let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: inkColor]
             let compactAttrs: [NSAttributedString.Key: Any] = [.font: compactFont, .foregroundColor: inkColor]
 

@@ -3,32 +3,58 @@ import Foundation
 import RealityKit
 import UIKit
 
-/// Procedural high-craft PBR material maps & warm 2700K study HDR IBL environments
-/// for the RealityKit 3D wooden bookcase.
-///
-/// All wood surfaces (horizontal planks, vertical side stiles, and vertical recessed
-/// backboards) sample the EXACT SAME physical-millimeter mahogany grain field
-/// (`tileMeters = 0.24 m`) so grain width, pore sharpness, and color tone match 1:1
-/// across every corner and seam with zero UV stretching or blur.
+/// Real studio-scanned CC0 Poly Haven PBR mahogany wood & woven bookcloth linen
+/// materials, paired with calibrated depth-recess AO maps that completely eliminate
+/// grazing-angle Fresnel grey washout on inner shelf walls and plank undersides.
 @MainActor
 enum BookcasePBRTextures {
-    /// Physical real-world size (in meters) covered by one `[0, 1]` seamless wood tile.
-    static let woodTileMeters: Float = 0.24
+    /// Physical real-world size (in meters) covered by one `[0, 1]` wood texture tile.
+    static let woodTileMeters: Float = 0.28
 
     struct WoodMaterialSet {
-        let plank: PhysicallyBasedMaterial
+        let plankFront: PhysicallyBasedMaterial
+        let shelfFloor: PhysicallyBasedMaterial
+        let plankUnderside: PhysicallyBasedMaterial
         let backboard: PhysicallyBasedMaterial
-        let sideWall: PhysicallyBasedMaterial
+        let sideStileFront: PhysicallyBasedMaterial
+        let innerSideWallLeft: PhysicallyBasedMaterial
+        let innerSideWallRight: PhysicallyBasedMaterial
     }
 
     private static var lightWoodSet: WoodMaterialSet?
     private static var darkWoodSet: WoodMaterialSet?
     private static var cachedLightIBL: EnvironmentResource?
     private static var cachedDarkIBL: EnvironmentResource?
+    private static var cachedLinenGrainImage: UIImage?
+    private static var cachedLinenNormal: TextureResource?
     private static var cachedPaperNormal: TextureResource?
-    private static var cachedClothNormal: TextureResource?
     private static var cachedPageBlockMaterial: PhysicallyBasedMaterial?
     private static var cachedBrassMaterial: PhysicallyBasedMaterial?
+    private static var cachedContactShadowMaterial: UnlitMaterial?
+
+    // MARK: - Bundled CC0 Texture Loaders
+
+    private static func loadBundleUIImage(_ name: String) -> UIImage? {
+        if let url = Bundle.main.url(forResource: name, withExtension: "jpg"),
+           let data = try? Data(contentsOf: url),
+           let image = UIImage(data: data) {
+            return image
+        }
+        return nil
+    }
+
+    private static func loadBundleTexture(_ name: String, semantic: TextureResource.Semantic) -> TextureResource? {
+        guard let cg = loadBundleUIImage(name)?.cgImage else { return nil }
+        return try? TextureResource(image: cg, options: .init(semantic: semantic))
+    }
+
+    /// Real photographed neutral woven linen fabric tile for blending onto book spines.
+    static func linenGrainImage() -> UIImage? {
+        if let hit = cachedLinenGrainImage { return hit }
+        let loaded = loadBundleUIImage("linen_grain_neutral")
+        cachedLinenGrainImage = loaded
+        return loaded
+    }
 
     // MARK: - Warm 2700K Library HDR IBL Environment
 
@@ -40,7 +66,7 @@ enum BookcasePBRTextures {
         guard let cg else { return nil }
         let env = try? await EnvironmentResource(
             equirectangular: cg,
-            withName: dark ? "mahogany-study-hdr-dark" : "mahogany-study-hdr-light"
+            withName: dark ? "real-mahogany-ibl-dark" : "real-mahogany-ibl-light"
         )
         if let env {
             if dark { cachedDarkIBL = env } else { cachedLightIBL = env }
@@ -48,136 +74,151 @@ enum BookcasePBRTextures {
         return env
     }
 
-    // MARK: - Unified Physical-Scale Matte Mahogany PBR Materials
+    // MARK: - Real Photographed Matte Mahogany PBR Material Suite
 
     static func woodMaterials(dark: Bool) -> WoodMaterialSet {
         if dark, let hit = darkWoodSet { return hit }
         if !dark, let hit = lightWoodSet { return hit }
 
-        let tileM = Double(woodTileMeters) // 0.24 m × 0.24 m seamless square tile
+        let hAlbedoImg = loadBundleUIImage("mahogany_h_albedo")
+        let vAlbedoImg = loadBundleUIImage("mahogany_v_albedo")
+        let hNormalTex = loadBundleTexture("mahogany_h_normal", semantic: .normal)
+        let vNormalTex = loadBundleTexture("mahogany_v_normal", semantic: .normal)
+        let hRoughTex = loadBundleTexture("mahogany_h_rough", semantic: .raw)
+        let vRoughTex = loadBundleTexture("mahogany_v_rough", semantic: .raw)
 
-        // 1. Horizontal seamless mahogany tile (1024×1024 covering 0.24m × 0.24m) for planks & crown
-        let (hAlbedoCG, hNormalCG, hRoughCG) = makeMetricWoodMaps(
-            pixelWidth: 1024,
-            pixelHeight: 1024,
-            physicalWidthMeters: tileM,
-            physicalHeightMeters: tileM,
-            verticalGrain: false,
-            dark: dark
-        )
+        let hAlbedoTex = hAlbedoImg?.cgImage.flatMap { try? TextureResource(image: $0, options: .init(semantic: .color)) }
+        let vAlbedoTex = vAlbedoImg?.cgImage.flatMap { try? TextureResource(image: $0, options: .init(semantic: .color)) }
 
-        // 2. Vertical seamless mahogany tile (1024×1024 covering 0.24m × 0.24m) for left/right side stiles
-        let (vAlbedoCG, vNormalCG, vRoughCG) = makeMetricWoodMaps(
-            pixelWidth: 1024,
-            pixelHeight: 1024,
-            physicalWidthMeters: tileM,
-            physicalHeightMeters: tileM,
-            verticalGrain: true,
-            dark: dark
-        )
-
-        // 3. Dedicated Retina-crisp vertical backboard panel (1024×600 covering exact 0.366m × 0.214m)
-        //    sampled from the IDENTICAL millimeter mahogany grain field so backboard grain matches
-        //    left/right inner side walls 1:1 in sharpness, width, and color — while keeping clean non-tiled AO!
-        let (bAlbedoCG, bNormalCG, bRoughCG) = makeMetricWoodMaps(
+        // Build physically metric-tiled real mahogany maps with baked depth-recess occlusion
+        // for the backboard (0.366m x 0.214m), inner side walls (0.192m x 0.214m), and
+        // shelf floor (0.366m x 0.192m) so grain scale is 100% identical everywhere and
+        // grazing Fresnel ash-grey bands are completely eliminated!
+        let backboardTex = makeMetricTiledWoodTexture(
+            source: vAlbedoImg,
             pixelWidth: 1024,
             pixelHeight: 600,
-            physicalWidthMeters: 0.366,
-            physicalHeightMeters: 0.214,
-            verticalGrain: true,
-            dark: dark
+            physicalWidth: 0.366,
+            physicalHeight: 0.214,
+            dark: dark,
+            shadingMode: .backboardCavity
+        )
+        let innerWallLeftTex = makeMetricTiledWoodTexture(
+            source: vAlbedoImg,
+            pixelWidth: 512,
+            pixelHeight: 600,
+            physicalWidth: 0.192,
+            physicalHeight: 0.214,
+            dark: dark,
+            shadingMode: .innerSideWallLeft
+        )
+        let innerWallRightTex = makeMetricTiledWoodTexture(
+            source: vAlbedoImg,
+            pixelWidth: 512,
+            pixelHeight: 600,
+            physicalWidth: 0.192,
+            physicalHeight: 0.214,
+            dark: dark,
+            shadingMode: .innerSideWallRight
+        )
+        let shelfFloorTex = makeMetricTiledWoodTexture(
+            source: hAlbedoImg,
+            pixelWidth: 1024,
+            pixelHeight: 540,
+            physicalWidth: 0.366,
+            physicalHeight: 0.192,
+            dark: dark,
+            shadingMode: .shelfFloor
         )
 
-        let aoCG = makeShelfCavityAOMap(size: 256, dark: dark)
-
-        let hAlbedoTex = hAlbedoCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .color)) }
-        let hNormalTex = hNormalCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .normal)) }
-        let hRoughTex = hRoughCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .raw)) }
-
-        let vAlbedoTex = vAlbedoCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .color)) }
-        let vNormalTex = vNormalCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .normal)) }
-        let vRoughTex = vRoughCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .raw)) }
-
-        let bAlbedoTex = bAlbedoCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .color)) }
-        let bNormalTex = bNormalCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .normal)) }
-        let bRoughTex = bRoughCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .raw)) }
-
-        let cavityAOTex = aoCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .raw)) }
-
         let fallbackTint = dark
-            ? UIColor(red: 0.20, green: 0.09, blue: 0.07, alpha: 1)
-            : UIColor(red: 0.30, green: 0.14, blue: 0.10, alpha: 1)
+            ? UIColor(red: 0.18, green: 0.08, blue: 0.06, alpha: 1)
+            : UIColor(red: 0.28, green: 0.13, blue: 0.09, alpha: 1)
+        let modeTint = dark ? UIColor(white: 0.72, alpha: 1) : .white
 
-        // Horizontal shelf plank & crown (world-space UVs tile seamlessly at 0.24m/tile)
-        var plank = PhysicallyBasedMaterial()
-        if let hAlbedoTex {
-            plank.baseColor = .init(tint: .white, texture: .init(hAlbedoTex))
-        } else {
-            plank.baseColor = .init(tint: fallbackTint)
-        }
-        if let hNormalTex { plank.normal = .init(texture: .init(hNormalTex)) }
-        if let hRoughTex {
-            plank.roughness = .init(texture: .init(hRoughTex))
-        } else {
-            plank.roughness = .init(floatLiteral: 0.82)
-        }
-        plank.metallic = .init(floatLiteral: 0.0)
-        plank.specular = .init(floatLiteral: 0.18)
+        // 1. Horizontal Plank Front Edge & Top Crown
+        var plankFront = PhysicallyBasedMaterial()
+        plankFront.baseColor = hAlbedoTex.map { .init(tint: modeTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
+        if let hNormalTex { plankFront.normal = .init(texture: .init(hNormalTex)) }
+        plankFront.roughness = hRoughTex.map { .init(texture: .init($0)) } ?? .init(floatLiteral: 0.88)
+        plankFront.metallic = .init(floatLiteral: 0.0)
+        plankFront.specular = .init(floatLiteral: 0.03)
 
-        // Recessed vertical backboard: exact 1:1 millimeter grain match with side walls + non-tiled cavity AO
+        // 2. Horizontal Shelf Floor Top (front-to-back recessed depth shading, zero Fresnel glare)
+        var shelfFloor = PhysicallyBasedMaterial()
+        shelfFloor.baseColor = (shelfFloorTex ?? hAlbedoTex).map { .init(tint: modeTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
+        if let hNormalTex { shelfFloor.normal = .init(texture: .init(hNormalTex)) }
+        shelfFloor.roughness = .init(floatLiteral: 0.92)
+        shelfFloor.metallic = .init(floatLiteral: 0.0)
+        shelfFloor.specular = .init(floatLiteral: 0.015)
+
+        // 3. Plank Underside (deep recessed shadow — eliminates bright grey ceiling reflection!)
+        var plankUnderside = PhysicallyBasedMaterial()
+        let underTint = dark ? UIColor(white: 0.28, alpha: 1) : UIColor(white: 0.36, alpha: 1)
+        plankUnderside.baseColor = hAlbedoTex.map { .init(tint: underTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
+        plankUnderside.roughness = .init(floatLiteral: 0.96)
+        plankUnderside.metallic = .init(floatLiteral: 0.0)
+        plankUnderside.specular = .init(floatLiteral: 0.0)
+
+        // 4. Recessed Vertical Backboard (1:1 real mahogany vertical grain + soft cavity AO)
         var backboard = PhysicallyBasedMaterial()
-        if let bAlbedoTex {
-            backboard.baseColor = .init(tint: .white, texture: .init(bAlbedoTex))
-        } else {
-            backboard.baseColor = .init(tint: fallbackTint)
-        }
-        if let bNormalTex { backboard.normal = .init(texture: .init(bNormalTex)) }
-        if let bRoughTex {
-            backboard.roughness = .init(texture: .init(bRoughTex))
-        } else {
-            backboard.roughness = .init(floatLiteral: 0.84)
-        }
-        if let cavityAOTex { backboard.ambientOcclusion = .init(texture: .init(cavityAOTex)) }
+        backboard.baseColor = (backboardTex ?? vAlbedoTex).map { .init(tint: modeTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
+        if let vNormalTex { backboard.normal = .init(texture: .init(vNormalTex)) }
+        backboard.roughness = vRoughTex.map { .init(texture: .init($0)) } ?? .init(floatLiteral: 0.90)
         backboard.metallic = .init(floatLiteral: 0.0)
-        backboard.specular = .init(floatLiteral: 0.16)
+        backboard.specular = .init(floatLiteral: 0.02)
 
-        // Continuous vertical side stiles (world-space UVs tile seamlessly at 0.24m/tile — zero squash/stretch!)
-        var sideWall = PhysicallyBasedMaterial()
-        if let vAlbedoTex {
-            sideWall.baseColor = .init(tint: .white, texture: .init(vAlbedoTex))
-        } else {
-            sideWall.baseColor = .init(tint: fallbackTint)
-        }
-        if let vNormalTex { sideWall.normal = .init(texture: .init(vNormalTex)) }
-        if let vRoughTex {
-            sideWall.roughness = .init(texture: .init(vRoughTex))
-        } else {
-            sideWall.roughness = .init(floatLiteral: 0.82)
-        }
-        sideWall.metallic = .init(floatLiteral: 0.0)
-        sideWall.specular = .init(floatLiteral: 0.18)
+        // 5. Outer Continuous Vertical Side Stiles (Front 16mm face)
+        var sideStileFront = PhysicallyBasedMaterial()
+        sideStileFront.baseColor = vAlbedoTex.map { .init(tint: modeTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
+        if let vNormalTex { sideStileFront.normal = .init(texture: .init(vNormalTex)) }
+        sideStileFront.roughness = vRoughTex.map { .init(texture: .init($0)) } ?? .init(floatLiteral: 0.88)
+        sideStileFront.metallic = .init(floatLiteral: 0.0)
+        sideStileFront.specular = .init(floatLiteral: 0.03)
 
-        let set = WoodMaterialSet(plank: plank, backboard: backboard, sideWall: sideWall)
+        // 6. Recessed Inner Side Walls (zero grazing Fresnel glare + front-to-back corner shadow!)
+        var innerSideWallLeft = PhysicallyBasedMaterial()
+        innerSideWallLeft.baseColor = (innerWallLeftTex ?? vAlbedoTex).map { .init(tint: modeTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
+        if let vNormalTex { innerSideWallLeft.normal = .init(texture: .init(vNormalTex)) }
+        innerSideWallLeft.roughness = .init(floatLiteral: 0.96)
+        innerSideWallLeft.metallic = .init(floatLiteral: 0.0)
+        innerSideWallLeft.specular = .init(floatLiteral: 0.0)
+
+        var innerSideWallRight = PhysicallyBasedMaterial()
+        innerSideWallRight.baseColor = (innerWallRightTex ?? vAlbedoTex).map { .init(tint: modeTint, texture: .init($0)) } ?? .init(tint: fallbackTint)
+        if let vNormalTex { innerSideWallRight.normal = .init(texture: .init(vNormalTex)) }
+        innerSideWallRight.roughness = .init(floatLiteral: 0.96)
+        innerSideWallRight.metallic = .init(floatLiteral: 0.0)
+        innerSideWallRight.specular = .init(floatLiteral: 0.0)
+
+        let set = WoodMaterialSet(
+            plankFront: plankFront,
+            shelfFloor: shelfFloor,
+            plankUnderside: plankUnderside,
+            backboard: backboard,
+            sideStileFront: sideStileFront,
+            innerSideWallLeft: innerSideWallLeft,
+            innerSideWallRight: innerSideWallRight
+        )
         if dark { darkWoodSet = set } else { lightWoodSet = set }
         return set
     }
 
-    // MARK: - Bookcloth / Paper Micro-Normals, Cream Page-Block & Antique Brass
+    // MARK: - Bookcloth Normal, Paper Normal, Cream Page-Block, Antique Bronze & Contact Shadow
+
+    static func clothNormalTexture() -> TextureResource? {
+        if let hit = cachedLinenNormal { return hit }
+        let loaded = loadBundleTexture("linen_normal", semantic: .normal)
+        cachedLinenNormal = loaded
+        return loaded
+    }
 
     static func paperNormalTexture() -> TextureResource? {
         if let hit = cachedPaperNormal { return hit }
-        let cg = makeMicroNormalMap(size: 256, wovenCloth: false)
-        let tex = cg.flatMap { try? TextureResource(image: $0, options: .init(semantic: .normal)) }
-        cachedPaperNormal = tex
-        return tex
-    }
-
-    static func clothNormalTexture() -> TextureResource? {
-        if let hit = cachedClothNormal { return hit }
-        let cg = makeMicroNormalMap(size: 256, wovenCloth: true)
-        let tex = cg.flatMap { try? TextureResource(image: $0, options: .init(semantic: .normal)) }
-        cachedClothNormal = tex
-        return tex
+        // Reuse subtle scanned linen/cotton fiber normal for tactile archival paper feel
+        let loaded = clothNormalTexture()
+        cachedPaperNormal = loaded
+        return loaded
     }
 
     static func pageBlockMaterial() -> PhysicallyBasedMaterial {
@@ -187,9 +228,10 @@ enum BookcasePBRTextures {
            let tex = try? TextureResource(image: cg, options: .init(semantic: .color)) {
             mat.baseColor = .init(tint: .white, texture: .init(tex))
         } else {
-            mat.baseColor = .init(tint: UIColor(red: 0.94, green: 0.91, blue: 0.84, alpha: 1))
+            mat.baseColor = .init(tint: UIColor(red: 0.92, green: 0.88, blue: 0.81, alpha: 1))
         }
-        mat.roughness = .init(floatLiteral: 0.92)
+        mat.roughness = .init(floatLiteral: 0.94)
+        mat.specular = .init(floatLiteral: 0.04)
         mat.metallic = .init(floatLiteral: 0.0)
         cachedPageBlockMaterial = mat
         return mat
@@ -198,9 +240,10 @@ enum BookcasePBRTextures {
     static func brassBookendMaterial() -> PhysicallyBasedMaterial {
         if let hit = cachedBrassMaterial { return hit }
         var mat = PhysicallyBasedMaterial()
-        mat.baseColor = .init(tint: UIColor(red: 0.68, green: 0.54, blue: 0.30, alpha: 1))
-        mat.metallic = .init(floatLiteral: 0.85)
-        mat.roughness = .init(floatLiteral: 0.34)
+        // Deep aged antique bronze-brass (no bright yellow plastic look!)
+        mat.baseColor = .init(tint: UIColor(red: 0.34, green: 0.26, blue: 0.14, alpha: 1))
+        mat.metallic = .init(floatLiteral: 0.84)
+        mat.roughness = .init(floatLiteral: 0.38)
         cachedBrassMaterial = mat
         return mat
     }
@@ -208,239 +251,242 @@ enum BookcasePBRTextures {
     static func silkRibbonMaterial(dark: Bool) -> PhysicallyBasedMaterial {
         var mat = PhysicallyBasedMaterial()
         mat.baseColor = .init(tint: dark
-            ? UIColor(red: 0.24, green: 0.33, blue: 0.54, alpha: 1)
-            : UIColor(red: 0.16, green: 0.25, blue: 0.48, alpha: 1)
+            ? UIColor(red: 0.20, green: 0.29, blue: 0.48, alpha: 1)
+            : UIColor(red: 0.14, green: 0.22, blue: 0.44, alpha: 1)
         )
         if let clothNormal = clothNormalTexture() {
             mat.normal = .init(texture: .init(clothNormal))
         }
-        mat.roughness = .init(floatLiteral: 0.48)
+        mat.roughness = .init(floatLiteral: 0.52)
+        mat.specular = .init(floatLiteral: 0.10)
         mat.metallic = .init(floatLiteral: 0.04)
-        mat.sheen = .init(tint: UIColor(white: 0.80, alpha: 1))
+        mat.sheen = .init(tint: UIColor(white: 0.72, alpha: 1))
         return mat
     }
 
-    // MARK: - Physical-Metric Mahogany Noise Field (100% Scale-Matched Across All Surfaces)
-
-    @inline(__always)
-    private static func hash2(_ ix: Int, _ iy: Int, _ seed: Int) -> Double {
-        var n = ix &* 374761393 &+ iy &* 668265263 &+ seed &* 1442695041
-        n = (n ^ (n >> 13)) &* 1274126177
-        let u = UInt32(bitPattern: Int32(truncatingIfNeeded: n ^ (n >> 16)))
-        return Double(u) / 4294967295.0
+    /// Velvety soft dark contact shadow quad placed right on the shelf floor under each
+    /// book and bookend so every object feels physically heavy and grounded.
+    static func bookContactShadowMaterial() -> UnlitMaterial {
+        if let hit = cachedContactShadowMaterial { return hit }
+        var mat = UnlitMaterial(applyPostProcessToneMap: false)
+        if let cg = makeSoftContactShadowImage(width: 128, height: 128),
+           let tex = try? TextureResource(image: cg, options: .init(semantic: .color)) {
+            mat.color = .init(tint: .white, texture: .init(tex))
+        } else {
+            mat.color = .init(tint: UIColor.black.withAlphaComponent(0.45))
+        }
+        mat.blending = .transparent(opacity: .init(floatLiteral: 1.0))
+        cachedContactShadowMaterial = mat
+        return mat
     }
 
-    private static func periodicNoise(_ x: Double, _ y: Double, periodX: Int, periodY: Int, seed: Int) -> Double {
-        let xi = Int(floor(x))
-        let yi = Int(floor(y))
-        let fx = x - Double(xi)
-        let fy = y - Double(yi)
-        let ux = fx * fx * (3 - 2 * fx)
-        let uy = fy * fy * (3 - 2 * fy)
+    // MARK: - Metric-Tiled Real Wood + Baked Architectural Cavity Shading
 
-        let x0 = ((xi % periodX) + periodX) % periodX
-        let x1 = (x0 + 1) % periodX
-        let y0 = ((yi % periodY) + periodY) % periodY
-        let y1 = (y0 + 1) % periodY
-
-        let a = hash2(x0, y0, seed)
-        let b = hash2(x1, y0, seed)
-        let c = hash2(x0, y1, seed)
-        let d = hash2(x1, y1, seed)
-        return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
+    private enum CavityShadingMode {
+        case backboardCavity
+        case innerSideWallLeft
+        case innerSideWallRight
+        case shelfFloor
     }
 
-    private static func periodicFBM(_ u: Double, _ v: Double, freqX: Int, freqY: Int, seed: Int) -> Double {
-        let n1 = periodicNoise(u * Double(freqX), v * Double(freqY), periodX: freqX, periodY: freqY, seed: seed)
-        let n2 = periodicNoise(u * Double(freqX * 2), v * Double(freqY * 2), periodX: freqX * 2, periodY: freqY * 2, seed: seed + 17)
-        let n3 = periodicNoise(u * Double(freqX * 4), v * Double(freqY * 4), periodX: freqX * 4, periodY: freqY * 4, seed: seed + 41)
-        return n1 * 0.54 + n2 * 0.30 + n3 * 0.16
-    }
-
-    /// Evaluates the exact same real-world millimeter mahogany grain height for ANY surface
-    /// (planks, side stiles, or backboard), periodic every `woodTileMeters` (`0.24 m`).
-    @inline(__always)
-    private static func sampleMahoganyHeight(alongMeters: Double, acrossMeters: Double) -> Double {
-        let tile = Double(woodTileMeters)
-        let ua = alongMeters / tile
-        let uc = acrossMeters / tile
-
-        // Flowing hardwood cathedral grain (~10 growth rings per 24 cm = ~2.4 cm ring band)
-        let warp = periodicFBM(ua, uc, freqX: 2, freqY: 6, seed: 11) * 1.9
-        let ringPhase = (uc * 10.0 + warp) * .pi * 2.0
-        let rings = 0.5 + 0.5 * sin(ringPhase)
-        let softRings = pow(rings, 0.82)
-
-        // Crisp high-frequency hardwood fibers & open mahogany pores (real millimeter scale!)
-        let fineFibers = periodicFBM(ua, uc, freqX: 6, freqY: 44, seed: 29)
-        let crispStrands = periodicNoise(ua * 14.0, uc * 140.0, periodX: 14, periodY: 140, seed: 53)
-        let openPores = periodicNoise(ua * 22.0, uc * 132.0, periodX: 22, periodY: 132, seed: 67)
-        let poreDip = openPores < 0.17 ? -0.32 * (0.17 - openPores) / 0.17 : 0.0
-        let boardTone = periodicFBM(ua, uc, freqX: 2, freqY: 4, seed: 91) * 0.14
-
-        return min(1.0, max(0.0, softRings * 0.38 + fineFibers * 0.34 + crispStrands * 0.22 + boardTone + poreDip))
-    }
-
-    /// Generates physical-metric Albedo + Normal + Roughness maps covering exact real-world
-    /// dimensions `(physicalWidthMeters × physicalHeightMeters)`.
-    private static func makeMetricWoodMaps(
+    /// Tiles the real photographed mahogany scan at exact `woodTileMeters` physical scale
+    /// and softly composites architectural shelf-cavity depth shadows so inner walls,
+    /// floor, and backboard share 1:1 identical real wood grain and blend seamlessly.
+    private static func makeMetricTiledWoodTexture(
+        source: UIImage?,
         pixelWidth: Int,
         pixelHeight: Int,
-        physicalWidthMeters: Double,
-        physicalHeightMeters: Double,
-        verticalGrain: Bool,
-        dark: Bool
-    ) -> (CGImage?, CGImage?, CGImage?) {
-        var heights = [Double](repeating: 0, count: pixelWidth * pixelHeight)
-        var albedoBytes = [UInt8](repeating: 255, count: pixelWidth * pixelHeight * 4)
-        var roughBytes = [UInt8](repeating: 255, count: pixelWidth * pixelHeight * 4)
+        physicalWidth: Double,
+        physicalHeight: Double,
+        dark: Bool,
+        shadingMode: CavityShadingMode
+    ) -> TextureResource? {
+        guard let source else { return nil }
+        let size = CGSize(width: pixelWidth, height: pixelHeight)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
 
-        let darkR = dark ? 26.0 : 38.0
-        let darkG = dark ? 11.0 : 17.0
-        let darkB = dark ? 8.0  : 12.0
-        let lightR = dark ? 84.0 : 114.0
-        let lightG = dark ? 39.0 : 56.0
-        let lightB = dark ? 28.0 : 41.0
+        let rendered = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            let rect = CGRect(origin: .zero, size: size)
 
-        for y in 0..<pixelHeight {
-            let yM = (Double(y) / Double(pixelHeight)) * physicalHeightMeters
-            for x in 0..<pixelWidth {
-                let xM = (Double(x) / Double(pixelWidth)) * physicalWidthMeters
-                let alongM = verticalGrain ? yM : xM
-                let acrossM = verticalGrain ? xM : yM
-
-                let h = sampleMahoganyHeight(alongMeters: alongM, acrossMeters: acrossM)
-                heights[y * pixelWidth + x] = h
-
-                let r = darkR + (lightR - darkR) * h
-                let g = darkG + (lightG - darkG) * h
-                let b = darkB + (lightB - darkB) * h
-
-                let idx = (y * pixelWidth + x) * 4
-                albedoBytes[idx] = UInt8(min(255, max(0, r)))
-                albedoBytes[idx + 1] = UInt8(min(255, max(0, g)))
-                albedoBytes[idx + 2] = UInt8(min(255, max(0, b)))
-                albedoBytes[idx + 3] = 255
-
-                // Open-pore matte oil finish (`0.76–0.92`, zero plastic sheen)
-                let roughVal = min(0.93, max(0.76, 0.78 + (1.0 - h) * 0.14))
-                let rv = UInt8(min(255, max(0, roughVal * 255.0)))
-                roughBytes[idx] = rv
-                roughBytes[idx + 1] = rv
-                roughBytes[idx + 2] = rv
-                roughBytes[idx + 3] = 255
-            }
-        }
-
-        // Physical-derivative normal map (consistent slope strength regardless of pixel aspect!)
-        var normalBytes = [UInt8](repeating: 255, count: pixelWidth * pixelHeight * 4)
-        let dxScale = 2.4 * (physicalWidthMeters / Double(pixelWidth)) * 4000.0
-        let dyScale = 2.4 * (physicalHeightMeters / Double(pixelHeight)) * 4000.0
-        let safeScaleX = max(1.2, min(3.2, 2.4 / max(0.5, dxScale / 2.4)))
-        let safeScaleY = max(1.2, min(3.2, 2.4 / max(0.5, dyScale / 2.4)))
-
-        for y in 0..<pixelHeight {
-            let yUp = max(0, y - 1)
-            let yDn = min(pixelHeight - 1, y + 1)
-            for x in 0..<pixelWidth {
-                let xL = max(0, x - 1)
-                let xR = min(pixelWidth - 1, x + 1)
-                let dx = (heights[y * pixelWidth + xR] - heights[y * pixelWidth + xL]) * safeScaleX
-                let dy = (heights[yDn * pixelWidth + x] - heights[yUp * pixelWidth + x]) * safeScaleY
-                let invLen = 1.0 / sqrt(dx * dx + dy * dy + 1.0)
-                let idx = (y * pixelWidth + x) * 4
-                normalBytes[idx] = UInt8(min(255, max(0, (-dx * invLen * 0.5 + 0.5) * 255.0)))
-                normalBytes[idx + 1] = UInt8(min(255, max(0, (-dy * invLen * 0.5 + 0.5) * 255.0)))
-                normalBytes[idx + 2] = UInt8(min(255, max(0, (invLen * 0.5 + 0.5) * 255.0)))
-                normalBytes[idx + 3] = 255
-            }
-        }
-
-        return (
-            makeCGImage(bytes: albedoBytes, width: pixelWidth, height: pixelHeight),
-            makeCGImage(bytes: normalBytes, width: pixelWidth, height: pixelHeight),
-            makeCGImage(bytes: roughBytes, width: pixelWidth, height: pixelHeight)
-        )
-    }
-
-    private static func makeShelfCavityAOMap(size: Int, dark: Bool) -> CGImage? {
-        var bytes = [UInt8](repeating: 255, count: size * size * 4)
-        for y in 0..<size {
-            let v = Double(y) / Double(size - 1)
-            let topFloor = dark ? 0.36 : 0.44
-            let topPenumbra = topFloor + (1.0 - topFloor) * pow(min(1.0, v / 0.32), 0.72)
-            let bottomShadow = 0.80 + 0.20 * pow(min(1.0, (1.0 - v) / 0.14), 0.8)
-            for x in 0..<size {
-                let u = Double(x) / Double(size - 1)
-                let edgeDist = min(u, 1.0 - u)
-                let sideAO = 0.74 + 0.26 * pow(min(1.0, edgeDist / 0.12), 0.75)
-                let combined = topPenumbra * bottomShadow * sideAO
-                let c = UInt8(min(255, max(0, combined * 255.0)))
-                let idx = (y * size + x) * 4
-                bytes[idx] = c; bytes[idx + 1] = c; bytes[idx + 2] = c; bytes[idx + 3] = 255
-            }
-        }
-        return makeCGImage(bytes: bytes, width: size, height: size)
-    }
-
-    private static func makeMicroNormalMap(size: Int, wovenCloth: Bool) -> CGImage? {
-        var heights = [Double](repeating: 0, count: size * size)
-        for y in 0..<size {
-            let v = Double(y) / Double(size)
-            for x in 0..<size {
-                let u = Double(x) / Double(size)
-                if wovenCloth {
-                    let warp = sin(u * .pi * 2.0 * 52.0) * 0.5 + 0.5
-                    let weft = sin(v * .pi * 2.0 * 52.0) * 0.5 + 0.5
-                    let weave = ((x + y) % 4 < 2) ? warp : weft
-                    let organic = periodicNoise(u * 28, v * 28, periodX: 28, periodY: 28, seed: 37)
-                    heights[y * size + x] = weave * 0.65 + organic * 0.35
-                } else {
-                    let grain = periodicNoise(u * 56, v * 56, periodX: 56, periodY: 56, seed: 83)
-                    let fibers = periodicNoise(u * 20, v * 40, periodX: 20, periodY: 40, seed: 19)
-                    heights[y * size + x] = grain * 0.65 + fibers * 0.35
+            // Draw real mahogany scan at exact physical millimeter tile scale
+            let tileMeters = Double(woodTileMeters)
+            let tileW = CGFloat(Double(pixelWidth) * (tileMeters / physicalWidth))
+            let tileH = CGFloat(Double(pixelHeight) * (tileMeters / physicalHeight))
+            var y: CGFloat = 0
+            while y < size.height {
+                var x: CGFloat = 0
+                while x < size.width {
+                    source.draw(in: CGRect(x: x, y: y, width: tileW, height: tileH))
+                    x += tileW
                 }
+                y += tileH
+            }
+
+            // Composite soft architectural cavity shadows (zero sharp lines)
+            let shadowBase = UIColor(red: 0.05, green: 0.02, blue: 0.01, alpha: 1)
+            switch shadingMode {
+            case .backboardCavity:
+                // Top plank penumbra shadow + subtle corner AO + overall slight interior recess
+                drawGradient(
+                    cg, rect: rect,
+                    start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: size.height),
+                    colors: [
+                        shadowBase.withAlphaComponent(dark ? 0.72 : 0.64).cgColor,
+                        shadowBase.withAlphaComponent(dark ? 0.34 : 0.24).cgColor,
+                        shadowBase.withAlphaComponent(dark ? 0.22 : 0.14).cgColor,
+                        shadowBase.withAlphaComponent(dark ? 0.44 : 0.36).cgColor,
+                    ],
+                    locations: [0.0, 0.26, 0.80, 1.0]
+                )
+                drawGradient(
+                    cg, rect: rect,
+                    start: CGPoint(x: 0, y: 0), end: CGPoint(x: size.width, y: 0),
+                    colors: [
+                        shadowBase.withAlphaComponent(0.42).cgColor,
+                        UIColor.clear.cgColor,
+                        UIColor.clear.cgColor,
+                        shadowBase.withAlphaComponent(0.42).cgColor,
+                    ],
+                    locations: [0.0, 0.12, 0.88, 1.0]
+                )
+
+            case .innerSideWallLeft:
+                // Left inner wall (+90° Y): x=0 is FRONT edge (lighter), x=width is BACK corner (darker)
+                drawGradient(
+                    cg, rect: rect,
+                    start: CGPoint(x: 0, y: 0), end: CGPoint(x: size.width, y: 0),
+                    colors: [
+                        shadowBase.withAlphaComponent(0.18).cgColor,
+                        shadowBase.withAlphaComponent(0.46).cgColor,
+                        shadowBase.withAlphaComponent(0.68).cgColor,
+                    ],
+                    locations: [0.0, 0.55, 1.0]
+                )
+                drawGradient(
+                    cg, rect: rect,
+                    start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: size.height),
+                    colors: [
+                        shadowBase.withAlphaComponent(0.58).cgColor,
+                        UIColor.clear.cgColor,
+                        shadowBase.withAlphaComponent(0.28).cgColor,
+                    ],
+                    locations: [0.0, 0.32, 1.0]
+                )
+
+            case .innerSideWallRight:
+                // Right inner wall (-90° Y): x=0 is BACK corner (darker), x=width is FRONT edge (lighter)
+                drawGradient(
+                    cg, rect: rect,
+                    start: CGPoint(x: 0, y: 0), end: CGPoint(x: size.width, y: 0),
+                    colors: [
+                        shadowBase.withAlphaComponent(0.68).cgColor,
+                        shadowBase.withAlphaComponent(0.46).cgColor,
+                        shadowBase.withAlphaComponent(0.18).cgColor,
+                    ],
+                    locations: [0.0, 0.45, 1.0]
+                )
+                drawGradient(
+                    cg, rect: rect,
+                    start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: size.height),
+                    colors: [
+                        shadowBase.withAlphaComponent(0.58).cgColor,
+                        UIColor.clear.cgColor,
+                        shadowBase.withAlphaComponent(0.28).cgColor,
+                    ],
+                    locations: [0.0, 0.32, 1.0]
+                )
+
+            case .shelfFloor:
+                // Horizontal wooden shelf floor: darker toward back wall (y=0), warm at front lip (y=height)
+                drawGradient(
+                    cg, rect: rect,
+                    start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: size.height),
+                    colors: [
+                        shadowBase.withAlphaComponent(0.62).cgColor,
+                        shadowBase.withAlphaComponent(0.32).cgColor,
+                        shadowBase.withAlphaComponent(0.10).cgColor,
+                    ],
+                    locations: [0.0, 0.55, 1.0]
+                )
+                drawGradient(
+                    cg, rect: rect,
+                    start: CGPoint(x: 0, y: 0), end: CGPoint(x: size.width, y: 0),
+                    colors: [
+                        shadowBase.withAlphaComponent(0.32).cgColor,
+                        UIColor.clear.cgColor,
+                        UIColor.clear.cgColor,
+                        shadowBase.withAlphaComponent(0.32).cgColor,
+                    ],
+                    locations: [0.0, 0.08, 0.92, 1.0]
+                )
             }
         }
 
-        var bytes = [UInt8](repeating: 255, count: size * size * 4)
-        let strength = wovenCloth ? 1.25 : 0.72
-        for y in 0..<size {
-            let yUp = (y - 1 + size) % size
-            let yDn = (y + 1) % size
-            for x in 0..<size {
-                let xL = (x - 1 + size) % size
-                let xR = (x + 1) % size
-                let dx = (heights[y * size + xR] - heights[y * size + xL]) * strength
-                let dy = (heights[yDn * size + x] - heights[yUp * size + x]) * strength
-                let inv = 1.0 / sqrt(dx * dx + dy * dy + 1.0)
-                let idx = (y * size + x) * 4
-                bytes[idx] = UInt8(min(255, max(0, (-dx * inv * 0.5 + 0.5) * 255.0)))
-                bytes[idx + 1] = UInt8(min(255, max(0, (-dy * inv * 0.5 + 0.5) * 255.0)))
-                bytes[idx + 2] = UInt8(min(255, max(0, (inv * 0.5 + 0.5) * 255.0)))
-                bytes[idx + 3] = 255
-            }
-        }
-        return makeCGImage(bytes: bytes, width: size, height: size)
+        guard let cgImage = rendered.cgImage else { return nil }
+        return try? TextureResource(image: cgImage, options: .init(semantic: .color))
     }
+
+    private static func drawGradient(
+        _ cg: CGContext,
+        rect: CGRect,
+        start: CGPoint,
+        end: CGPoint,
+        colors: [CGColor],
+        locations: [CGFloat]
+    ) {
+        guard let grad = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: colors as CFArray,
+            locations: locations
+        ) else { return }
+        cg.saveGState()
+        cg.clip(to: rect)
+        cg.drawLinearGradient(grad, start: start, end: end, options: [])
+        cg.restoreGState()
+    }
+
+    // MARK: - Supporting Procedural Maps (Page Block, Soft Contact Shadow, Studio IBL)
 
     private static func makePageBlockAlbedo(size: Int) -> CGImage? {
         var bytes = [UInt8](repeating: 255, count: size * size * 4)
         for y in 0..<size {
             for x in 0..<size {
-                let sheetWave = sin(Double(x) * 1.9) * 0.5 + 0.5
-                let noise = hash2(x, y / 3, 73)
-                let shade = 0.89 + sheetWave * 0.07 + (noise - 0.5) * 0.04
+                let sheetWave = sin(Double(x) * 2.1) * 0.5 + 0.5
+                let shade = 0.87 + sheetWave * 0.08
                 let idx = (y * size + x) * 4
-                bytes[idx] = UInt8(min(255, max(0, 246.0 * shade)))
-                bytes[idx + 1] = UInt8(min(255, max(0, 239.0 * shade)))
-                bytes[idx + 2] = UInt8(min(255, max(0, 224.0 * shade)))
+                bytes[idx] = UInt8(min(255, max(0, 240.0 * shade)))
+                bytes[idx + 1] = UInt8(min(255, max(0, 232.0 * shade)))
+                bytes[idx + 2] = UInt8(min(255, max(0, 214.0 * shade)))
                 bytes[idx + 3] = 255
             }
         }
-        return makeCGImage(bytes: bytes, width: size, height: size)
+        return makeCGImage(bytes: bytes, width: size, height: size, alpha: .premultipliedLast)
     }
 
+    /// Feathered soft velvety dark shadow rectangle for book floor grounding.
+    private static func makeSoftContactShadowImage(width: Int, height: Int) -> CGImage? {
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            let ny = abs((Double(y) + 0.5) / Double(height) * 2.0 - 1.0)
+            let fy = ny >= 1.0 ? 0.0 : pow(cos(ny * .pi * 0.5), 1.7)
+            for x in 0..<width {
+                let nx = abs((Double(x) + 0.5) / Double(width) * 2.0 - 1.0)
+                let fx = nx >= 1.0 ? 0.0 : pow(cos(nx * .pi * 0.5), 1.5)
+                let a = fx * fy * 0.72
+                let idx = (y * width + x) * 4
+                bytes[idx] = UInt8(min(255, 16.0 * a))
+                bytes[idx + 1] = UInt8(min(255, 8.0 * a))
+                bytes[idx + 2] = UInt8(min(255, 4.0 * a))
+                bytes[idx + 3] = UInt8(min(255, 255.0 * a))
+            }
+        }
+        return makeCGImage(bytes: bytes, width: width, height: height, alpha: .premultipliedLast)
+    }
+
+    /// Soft, natural 2700K private-library HDR IBL with low side-wall glare.
     private static func makeStudyHDREquirectangularImage(width: Int, height: Int, dark: Bool) -> CGImage? {
         var floats = [Float](repeating: 1.0, count: width * height * 4)
 
@@ -452,39 +498,34 @@ enum BookcasePBRTextures {
                 let azim = (u - 0.5) * .pi * 2.0
 
                 let sky = max(Float(0), sin(elev))
-                let bounce = max(Float(0), -sin(elev))
                 var r: Float
                 var g: Float
                 var b: Float
 
                 if dark {
-                    r = 0.14 + sky * 0.18 + bounce * 0.05
-                    g = 0.09 + sky * 0.12 + bounce * 0.03
-                    b = 0.06 + sky * 0.08 + bounce * 0.02
+                    r = 0.12 + sky * 0.16
+                    g = 0.08 + sky * 0.11
+                    b = 0.05 + sky * 0.07
 
-                    let dA = azim - 0.36
-                    let dE = elev - 0.48
+                    let dA = azim - 0.25
+                    let dE = elev - 0.52
                     let lamp = exp(-(dA * dA * 2.8 + dE * dE * 3.8))
-                    r += lamp * 3.2
-                    g += lamp * 2.1
-                    b += lamp * 1.05
+                    r += lamp * 2.6
+                    g += lamp * 1.75
+                    b += lamp * 0.90
                 } else {
-                    r = 0.36 + sky * 0.34 + bounce * 0.14
-                    g = 0.29 + sky * 0.28 + bounce * 0.10
-                    b = 0.22 + sky * 0.21 + bounce * 0.07
+                    // Warm soft library ambience biased toward front-top (avoids grazing side glare!)
+                    let frontMask = max(Float(0), cos(azim))
+                    r = 0.28 + sky * 0.26 + frontMask * 0.18
+                    g = 0.23 + sky * 0.22 + frontMask * 0.15
+                    b = 0.18 + sky * 0.17 + frontMask * 0.11
 
-                    let dA = azim + 0.55
-                    let dE = elev - 0.38
-                    let keyPatch = exp(-(dA * dA * 2.1 + dE * dE * 3.0))
-                    r += keyPatch * 2.4
-                    g += keyPatch * 2.0
-                    b += keyPatch * 1.45
-
-                    let dA2 = azim - 0.65
-                    let warmFill = exp(-(dA2 * dA2 * 1.6 + elev * elev * 2.0))
-                    r += warmFill * 0.48
-                    g += warmFill * 0.38
-                    b += warmFill * 0.28
+                    let dA = azim + 0.35
+                    let dE = elev - 0.42
+                    let keyPatch = exp(-(dA * dA * 2.4 + dE * dE * 3.2))
+                    r += keyPatch * 2.1
+                    g += keyPatch * 1.75
+                    b += keyPatch * 1.28
                 }
 
                 let idx = (y * width + x) * 4
@@ -518,9 +559,14 @@ enum BookcasePBRTextures {
         )
     }
 
-    private static func makeCGImage(bytes: [UInt8], width: Int, height: Int) -> CGImage? {
+    private static func makeCGImage(
+        bytes: [UInt8],
+        width: Int,
+        height: Int,
+        alpha: CGImageAlphaInfo
+    ) -> CGImage? {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        let bitmapInfo = CGBitmapInfo(rawValue: alpha.rawValue)
         guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(
             width: width,
