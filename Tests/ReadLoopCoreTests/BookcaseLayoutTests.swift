@@ -260,4 +260,30 @@ struct BookcaseLayoutTests {
         let decoded = try JSONDecoder().decode([BookSpineColorPreset].self, from: data)
         #expect(decoded == BookSpineColorPreset.allCases)
     }
+
+    @Test("BookcaseDragMath maps 3D worldY to logical rows and empty bottom tiers accurately")
+    func dragMathMapsWorldYAndEdgeAutoScroll() {
+        let crown: Float = 0.082
+        let step: Float = 0.227
+
+        // Middle of tier 0 (y = -0.082 - 0.11 = -0.192) -> row 0
+        #expect(BookcaseDragMath.targetRowIndex(worldY: -0.192, topCrownHeight: crown, tierStep: step, occupiedRowCount: 2, displayedTierCount: 3) == 0)
+        // Middle of tier 1 (y = -0.082 - 0.227 - 0.11 = -0.419) -> row 1
+        #expect(BookcaseDragMath.targetRowIndex(worldY: -0.419, topCrownHeight: crown, tierStep: step, occupiedRowCount: 2, displayedTierCount: 3) == 1)
+        // Visible empty tier 2 below 2 occupied rows -> row 2 ("new bottom tier")
+        #expect(BookcaseDragMath.targetRowIndex(worldY: -0.646, topCrownHeight: crown, tierStep: step, occupiedRowCount: 2, displayedTierCount: 3) == 2)
+        // Above crown clamps to 0
+        #expect(BookcaseDragMath.targetRowIndex(worldY: 0.1, topCrownHeight: crown, tierStep: step, occupiedRowCount: 2, displayedTierCount: 3) == 0)
+        // Far below clamps to new bottom tier (2) when empty tier exists
+        #expect(BookcaseDragMath.targetRowIndex(worldY: -5.0, topCrownHeight: crown, tierStep: step, occupiedRowCount: 2, displayedTierCount: 3) == 2)
+        // When displayedTierCount == occupiedRowCount, clamps to last occupied row
+        #expect(BookcaseDragMath.targetRowIndex(worldY: -5.0, topCrownHeight: crown, tierStep: step, occupiedRowCount: 3, displayedTierCount: 3) == 2)
+
+        // Edge auto-scroll velocity: 0 in center, negative near top, positive near bottom
+        #expect(BookcaseDragMath.edgeAutoScrollVelocity(touchY: 420, viewportHeight: 874) == 0)
+        #expect(BookcaseDragMath.edgeAutoScrollVelocity(touchY: 10, viewportHeight: 874) < -200)
+        #expect(BookcaseDragMath.edgeAutoScrollVelocity(touchY: 864, viewportHeight: 874) > 200)
+        #expect(BookcaseDragMath.edgeAutoScrollVelocity(touchY: 0, viewportHeight: 874) == -420)
+        #expect(BookcaseDragMath.edgeAutoScrollVelocity(touchY: 874, viewportHeight: 874) == 420)
+    }
 }

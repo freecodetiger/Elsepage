@@ -21,6 +21,8 @@ struct LibraryView: View {
     @State private var readerSelection: Book?
     @State private var bookToCustomize: Book?
     @State private var bookToMove: Book?
+    @State private var isDragging3DBook = false
+    @State private var dragWarningBanner: String?
     @State private var reflection: SessionReflectionModel?
     @State private var presentedReflectionSessionID: ReadingSessionID?
     @State private var didSaveReflectionInSheet = false
@@ -70,10 +72,29 @@ struct LibraryView: View {
             }
             .overlay(alignment: .top) {
                 floatingShelfControls
-                    .opacity(Double(max(0, 1 - focusProgress)))
+                    .opacity(Double(max(0, 1 - focusProgress)) * (isDragging3DBook ? 0.25 : 1.0))
                     .offset(y: -8 * focusProgress)
-                    .allowsHitTesting(focusProgress < 0.05)
+                    .allowsHitTesting(focusProgress < 0.05 && !isDragging3DBook)
             }
+            .overlay(alignment: .top) {
+                if let warning = dragWarningBanner {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.circle")
+                            .font(.caption.weight(.medium))
+                        Text(warning)
+                            .font(.system(size: 13, weight: .regular))
+                    }
+                    .foregroundStyle(ElsepageColor.textPrimary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .elsepageFloatingGlass(Capsule())
+                    .padding(.top, 10)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .allowsHitTesting(false)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: dragWarningBanner)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isDragging3DBook)
             .background(ShelfWoodPalette.bookcaseWall(dark: isDark).ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .fileImporter(isPresented: $importing, allowedContentTypes: [UTType.epub], allowsMultipleSelection: false) { result in
@@ -220,6 +241,11 @@ struct LibraryView: View {
                         onSelectBook: { book, frame in
                             model.clearHighlight()
                             focusedSelection = FocusedBookSelection(book: book, sourceFrame: frame)
+                        },
+                        onDragStateChange: { dragging, warning in
+                            isDragging3DBook = dragging
+                            dragWarningBanner = warning
+                            model.isDraggingBook = dragging
                         }
                     )
                     .scaleEffect(1 - 0.04 * focusProgress)

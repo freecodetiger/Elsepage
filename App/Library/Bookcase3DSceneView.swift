@@ -25,9 +25,10 @@ struct Bookcase3DSceneView: UIViewRepresentable {
     let focusedBookID: BookID?
     let viewportSize: CGSize
     let onSelectBook: (Book, CGRect) -> Void
+    let onDragStateChange: (Bool, String?) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onSelectBook: onSelectBook)
+        Coordinator(onSelectBook: onSelectBook, onDragStateChange: onDragStateChange)
     }
 
     func makeUIView(context: Context) -> Bookcase3DHostView {
@@ -38,6 +39,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
 
     func updateUIView(_ host: Bookcase3DHostView, context: Context) {
         context.coordinator.onSelectBook = onSelectBook
+        context.coordinator.onDragStateChange = onDragStateChange
         context.coordinator.reduceMotion = reduceMotion
         context.coordinator.sync(
             model: model,
@@ -47,11 +49,16 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         )
     }
 
+    static func dismantleUIView(_ uiView: Bookcase3DHostView, coordinator: Coordinator) {
+        coordinator.teardown()
+    }
+
     // MARK: - Coordinator
 
     @MainActor
     final class Coordinator: NSObject, UIScrollViewDelegate {
         var onSelectBook: (Book, CGRect) -> Void
+        var onDragStateChange: (Bool, String?) -> Void
         var reduceMotion: Bool = false
 
         private weak var host: Bookcase3DHostView?
@@ -65,8 +72,34 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         private var bookEntities: [BookID: Entity] = [:]
         private var bookShadowEntities: [BookID: Entity] = [:]
         private var bookBoundsLocal: [BookID: (width: Float, height: Float)] = [:]
+        private var rowRightCursorX: [Int: Float] = [:]
+        private var rowBookendEntities: [Int: Entity] = [:]
         private var ribbonEntity: Entity?
         private var highlightMarkerEntity: Entity?
+        private var highlightBobTask: Task<Void, Never>?
+
+        // Step 2: 3D long-press cross-row drag state
+        private struct ActiveDrag {
+            let bookID: BookID
+            let book: Book
+            let sourceRow: Int
+            let widthMeters: Float
+            let heightMeters: Float
+            let originalPosition: SIMD3<Float>
+            let grabOffsetY: Float
+        }
+        private var activeDrag: ActiveDrag?
+        private var ghostSlotEntity: Entity?
+        private var blockedStripEntity: Entity?
+        private var extraDragTierEntity: Entity?
+        private var autoScrollDisplayLink: CADisplayLink?
+        private var latestDragTouchPoint: CGPoint = .zero
+        private var lastEvaluatedTargetRow: Int?
+        private var lastFullWarningRow: Int?
+        private var lastMovedBookendRow: Int?
+        private var recentlyDroppedBookID: BookID?
+        private var lastUsableWidthPt: Double = 342
+        private var effectiveDragTierCount: Int = 3
 
         private var currentBooksByID: [BookID: Book] = [:]
         private var currentLayout: BookcaseLayout = BookcaseLayout()
@@ -109,8 +142,19 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             let fontVersion: Int
         }
 
-        init(onSelectBook: @escaping (Book, CGRect) -> Void) {
+        init(
+            onSelectBook: @escaping (Book, CGRect) -> Void,
+            onDragStateChange: @escaping (Bool, String?) -> Void
+        ) {
             self.onSelectBook = onSelectBook
+            self.onDragStateChange = onDragStateChange
+        }
+
+        func teardown() {
+            stopAutoScroll()
+            highlightBobTask?.cancel()
+            highlightClearTask?.cancel()
+            iblLoadTask?.cancel()
         }
 
         func attach(to host: Bookcase3DHostView) {
@@ -120,6 +164,12 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
             tap.cancelsTouchesInView = false
             host.scrollView.addGestureRecognizer(tap)
+
+            let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+            longPress.minimumPressDuration = 0.28
+            longPress.allowableMovement = 14
+            longPress.cancelsTouchesInView = false
+            host.scrollView.addGestureRecognizer(longPress)
 
             setupScene(in: host.arView)
             BookSpine3DAssets.prefetchOptionalSystemFontsIfNeeded { [weak self] in
@@ -175,8 +225,11 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             dark: Bool
         ) {
             guard let host, viewportSize.width > 10, viewportSize.height > 10 else { return }
+            // Never tear down the 3D scene while a book is actively held in the user's hand.
+            if activeDrag != nil { return }
 
             let usablePt = BookSpineMetrics.usableRowWidth(forViewportWidth: Double(viewportSize.width))
+            lastUsableWidthPt = usablePt
             model.reconcileBookcaseLayout(usableWidth: usablePt)
 
             let lookup = model.booksByID
@@ -346,9 +399,9 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             syncCameraToScrollOffset()
         }
 
-        private func updateScrollContentSize(viewportSize: CGSize) {
+        private func updateScrollContentSize(viewportSize: CGSize, extraTiers: Int = 0) {
             guard let host else { return }
-            let cabinetTotalMeters = topCrownHeight + Float(displayedTierCount) * tierStep + 0.11
+            let cabinetTotalMeters = topCrownHeight + Float(displayedTierCount + extraTiers) * tierStep + 0.11
             let contentHeightPt = max(
                 viewportSize.height + 1,
                 CGFloat(cabinetTotalMeters) * ptsPerMeter
@@ -389,8 +442,15 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             bookEntities.removeAll()
             bookShadowEntities.removeAll()
             bookBoundsLocal.removeAll()
+            rowRightCursorX.removeAll()
+            rowBookendEntities.removeAll()
             ribbonEntity = nil
             highlightMarkerEntity = nil
+            highlightBobTask?.cancel()
+            highlightBobTask = nil
+            ghostSlotEntity = nil
+            blockedStripEntity = nil
+            extraDragTierEntity = nil
 
             let wood = BookcasePBRTextures.woodMaterials(dark: dark)
             let rows = model.bookcaseLayout.rows
@@ -525,8 +585,18 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                         dark: dark
                     )
                     let centerX = cursorX + w / 2
-                    entity.position = SIMD3(centerX, floorTopY + 0.0003, thisBookZ)
-                    bookcaseEntity.addChild(entity)
+                    let targetPosition = SIMD3(centerX, floorTopY + 0.0003, thisBookZ)
+                    if book.id == recentlyDroppedBookID, !reduceMotion {
+                        recentlyDroppedBookID = nil
+                        entity.position = SIMD3(centerX, floorTopY + 0.004, thisBookZ + 0.036)
+                        bookcaseEntity.addChild(entity)
+                        let settled = Transform(scale: .one, rotation: simd_quatf(angle: 0, axis: [0, 1, 0]), translation: targetPosition)
+                        entity.move(to: settled, relativeTo: bookcaseEntity, duration: 0.24, timingFunction: .easeOut)
+                    } else {
+                        if book.id == recentlyDroppedBookID { recentlyDroppedBookID = nil }
+                        entity.position = targetPosition
+                        bookcaseEntity.addChild(entity)
+                    }
                     bookEntities[book.id] = entity
                     bookBoundsLocal[book.id] = (w, h)
 
@@ -553,16 +623,20 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                         ribbonEntity = ribbon
                     }
 
-                    // Search-located / newly imported indicator arrow perched right above top crown
+                    // Search-located / newly imported warm ivory-gold indicator arrow perched above top crown
                     if book.id == highlightedID {
-                        let marker = makeHighlightArrowEntity(dark: dark)
-                        marker.position = SIMD3(centerX, floorTopY + h + 0.011, plankFrontZ - 0.014)
+                        let marker = makeHighlightArrowEntity()
+                        let basePos = SIMD3(centerX, floorTopY + h + 0.012, plankFrontZ - 0.014)
+                        marker.position = basePos
                         bookcaseEntity.addChild(marker)
                         highlightMarkerEntity = marker
+                        startHighlightBobAnimation(marker: marker, basePosition: basePos)
                     }
 
                     cursorX += w + 0.0003
                 }
+
+                rowRightCursorX[rowIdx] = cursorX
 
                 // Antique dark brushed-bronze L-shaped bookend on partially filled shelves
                 let remainingMeters = (innerWidthMeters / 2 - 0.004) - cursorX
@@ -570,6 +644,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                     let bookend = BookSpine3DAssets.makeBrassBookendEntity()
                     bookend.position = SIMD3(cursorX + 0.0006, floorTopY + 0.0003, bookCenterZ + 0.004)
                     bookcaseEntity.addChild(bookend)
+                    rowBookendEntities[rowIdx] = bookend
                 }
             }
 
@@ -778,23 +853,459 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             return try? MeshResource.generate(from: [desc])
         }
 
-        private func makeHighlightArrowEntity(dark: Bool) -> ModelEntity {
-            let mesh = MeshResource.generateCone(height: 0.011, radius: 0.006)
-            var mat = UnlitMaterial()
-            mat.color = .init(tint: dark
-                ? UIColor(red: 0.94, green: 0.87, blue: 0.74, alpha: 1)
-                : UIColor(red: 0.14, green: 0.29, blue: 0.35, alpha: 1)
-            )
-            let cone = ModelEntity(mesh: mesh, materials: [mat])
-            // Point downward toward the book top crown
+        /// High-contrast warm ivory-gold 3D downward indicator marker visible against deep mahogany.
+        private func makeHighlightArrowEntity() -> Entity {
+            let group = Entity()
+            let coneMesh = MeshResource.generateCone(height: 0.012, radius: 0.0068)
+            var coneMat = UnlitMaterial(applyPostProcessToneMap: false)
+            coneMat.color = .init(tint: UIColor(red: 0.96, green: 0.90, blue: 0.74, alpha: 1))
+            let cone = ModelEntity(mesh: coneMesh, materials: [coneMat])
             cone.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])
-            return cone
+            group.addChild(cone)
+
+            // Subtle crisp stem perched right above the pointer cone so it reads as an architectural arrow
+            let stemMesh = MeshResource.generateBox(size: [0.0032, 0.007, 0.0032], cornerRadius: 0.0008)
+            let stem = ModelEntity(mesh: stemMesh, materials: [coneMat])
+            stem.position = SIMD3(0, 0.0085, 0)
+            group.addChild(stem)
+
+            return group
+        }
+
+        private func startHighlightBobAnimation(marker: Entity, basePosition: SIMD3<Float>) {
+            highlightBobTask?.cancel()
+            guard !reduceMotion else { return }
+            highlightBobTask = Task { @MainActor [weak marker] in
+                var lifted = false
+                while !Task.isCancelled, let marker {
+                    lifted.toggle()
+                    let yOffset: Float = lifted ? 0.0055 : 0.0
+                    let target = Transform(
+                        scale: .one,
+                        rotation: simd_quatf(angle: 0, axis: [0, 1, 0]),
+                        translation: SIMD3(basePosition.x, basePosition.y + yOffset, basePosition.z)
+                    )
+                    marker.move(to: target, relativeTo: marker.parent, duration: 0.62, timingFunction: .easeInOut)
+                    try? await Task.sleep(for: .milliseconds(640))
+                }
+            }
+        }
+
+        // MARK: - Step 2: 3D Long-Press Cross-Row Drag, Ghost Slot & Edge Auto-Scroll
+
+        @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+            guard let host else { return }
+            let point = recognizer.location(in: host.arView)
+
+            switch recognizer.state {
+            case .began:
+                beginBookDrag(at: point, in: host)
+            case .changed:
+                guard activeDrag != nil else { return }
+                latestDragTouchPoint = point
+                updateDraggedBookTransform()
+                evaluateDragTarget()
+            case .ended:
+                finishBookDrag(commit: true)
+            case .cancelled, .failed:
+                finishBookDrag(commit: false)
+            default:
+                break
+            }
+        }
+
+        private func beginBookDrag(at point: CGPoint, in host: Bookcase3DHostView) {
+            guard activeDrag == nil,
+                  let model = lastSyncedModel,
+                  let hitEntity = host.arView.entity(at: point),
+                  let bookID = resolveBookID(from: hitEntity),
+                  let book = currentBooksByID[bookID],
+                  let sourceRow = currentLayout.rowIndex(of: bookID),
+                  let entity = bookEntities[bookID],
+                  let dims = bookBoundsLocal[bookID]
+            else { return }
+
+            model.clearHighlight()
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            host.scrollView.isScrollEnabled = false
+
+            // Hide floor shadow & ribbon while the book is lifted into the air
+            bookShadowEntities[bookID]?.isEnabled = false
+            if model.lastReadBook?.id == bookID {
+                ribbonEntity?.isEnabled = false
+            }
+
+            let dragZ = plankFrontZ + 0.048
+            let worldTouch = unprojectToPlane(point: point, planeZ: dragZ, in: host.arView)
+            let origPos = entity.position
+            let grabOffsetY: Float
+            if let worldTouch {
+                grabOffsetY = max(-dims.height * 0.85, min(-dims.height * 0.15, origPos.y - worldTouch.y))
+            } else {
+                grabOffsetY = -dims.height * 0.5
+            }
+
+            activeDrag = ActiveDrag(
+                bookID: bookID,
+                book: book,
+                sourceRow: sourceRow,
+                widthMeters: dims.width,
+                heightMeters: dims.height,
+                originalPosition: origPos,
+                grabOffsetY: grabOffsetY
+            )
+            latestDragTouchPoint = point
+            lastEvaluatedTargetRow = sourceRow
+            lastFullWarningRow = nil
+            lastMovedBookendRow = nil
+
+            // Rule A2: If all visible tiers are already occupied, smoothly append one empty
+            // wooden compartment at the bottom so the user can always open a brand-new tier.
+            let needsExtraTier = currentLayout.rows.count >= displayedTierCount
+            effectiveDragTierCount = displayedTierCount + (needsExtraTier ? 1 : 0)
+            if needsExtraTier {
+                appendTemporaryDragBottomTier(tierIndex: displayedTierCount, dark: lastAppliedDark ?? false)
+                updateScrollContentSize(viewportSize: lastSyncedViewport, extraTiers: 1)
+            }
+
+            // Smooth physical lift forward + subtle hand-held tilt
+            let liftedPos: SIMD3<Float>
+            if let worldTouch {
+                liftedPos = SIMD3(worldTouch.x, worldTouch.y + grabOffsetY, dragZ)
+            } else {
+                liftedPos = SIMD3(origPos.x, origPos.y + 0.008, dragZ)
+            }
+            let liftRotation = reduceMotion
+                ? simd_quatf(angle: 0, axis: [0, 1, 0])
+                : simd_quatf(angle: 0.06, axis: [0, 0, 1]) * simd_quatf(angle: -0.08, axis: [1, 0, 0])
+            let liftTransform = Transform(
+                scale: SIMD3(repeating: reduceMotion ? 1.0 : 1.04),
+                rotation: liftRotation,
+                translation: liftedPos
+            )
+            entity.move(to: liftTransform, relativeTo: bookcaseEntity, duration: reduceMotion ? 0.08 : 0.16, timingFunction: .easeOut)
+
+            onDragStateChange(true, nil)
+            startAutoScroll()
+        }
+
+        private func updateDraggedBookTransform() {
+            guard let drag = activeDrag,
+                  let host,
+                  let entity = bookEntities[drag.bookID]
+            else { return }
+            let dragZ = plankFrontZ + 0.048
+            guard let worldTouch = unprojectToPlane(point: latestDragTouchPoint, planeZ: dragZ, in: host.arView) else { return }
+            let clampedX = min(innerWidthMeters * 0.54, max(-innerWidthMeters * 0.54, worldTouch.x))
+            entity.stopAllAnimations()
+            entity.scale = SIMD3(repeating: reduceMotion ? 1.0 : 1.04)
+            entity.orientation = reduceMotion
+                ? simd_quatf(angle: 0, axis: [0, 1, 0])
+                : simd_quatf(angle: 0.06, axis: [0, 0, 1]) * simd_quatf(angle: -0.08, axis: [1, 0, 0])
+            entity.position = SIMD3(clampedX, worldTouch.y + drag.grabOffsetY, dragZ)
+        }
+
+        private func evaluateDragTarget() {
+            guard let drag = activeDrag,
+                  let model = lastSyncedModel,
+                  let entity = bookEntities[drag.bookID]
+            else { return }
+
+            let bookCenterY = entity.position.y + drag.heightMeters * 0.5
+            let targetRow = BookcaseDragMath.targetRowIndex(
+                worldY: bookCenterY,
+                topCrownHeight: topCrownHeight,
+                tierStep: tierStep,
+                occupiedRowCount: currentLayout.rows.count,
+                displayedTierCount: effectiveDragTierCount
+            )
+
+            let isNoOpBottomNewRow = targetRow == currentLayout.rows.count
+                && drag.sourceRow == currentLayout.rows.count - 1
+                && currentLayout.rows[drag.sourceRow].count == 1
+
+            if targetRow == drag.sourceRow || isNoOpBottomNewRow {
+                if lastEvaluatedTargetRow != targetRow {
+                    lastEvaluatedTargetRow = targetRow
+                    lastFullWarningRow = nil
+                    clearDragIndicators()
+                    onDragStateChange(true, nil)
+                }
+                return
+            }
+
+            let canFit = targetRow == currentLayout.rows.count
+                || currentLayout.canFit(
+                    drag.book,
+                    inRow: targetRow,
+                    booksByID: currentBooksByID,
+                    usableRowWidth: lastUsableWidthPt,
+                    appearances: model.spineAppearances
+                )
+
+            guard targetRow != lastEvaluatedTargetRow else { return }
+            lastEvaluatedTargetRow = targetRow
+
+            if canFit {
+                lastFullWarningRow = nil
+                UISelectionFeedbackGenerator().selectionChanged()
+                onDragStateChange(true, nil)
+                showGhostSlot(inRow: targetRow, width: drag.widthMeters, height: drag.heightMeters)
+            } else {
+                clearDragIndicators()
+                if lastFullWarningRow != targetRow {
+                    lastFullWarningRow = targetRow
+                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                }
+                showBlockedRowHighlight(inRow: targetRow)
+                onDragStateChange(true, "第 \(targetRow + 1) 层放不下")
+            }
+        }
+
+        private func finishBookDrag(commit: Bool) {
+            stopAutoScroll()
+            guard let drag = activeDrag else { return }
+            activeDrag = nil
+
+            host?.scrollView.isScrollEnabled = true
+            let finalTargetRow = lastEvaluatedTargetRow
+            lastEvaluatedTargetRow = nil
+            lastFullWarningRow = nil
+
+            clearDragIndicators()
+            removeTemporaryDragBottomTier()
+            onDragStateChange(false, nil)
+
+            let model = lastSyncedModel
+            let isNoOpBottomNewRow = finalTargetRow == currentLayout.rows.count
+                && drag.sourceRow == currentLayout.rows.count - 1
+                && currentLayout.rows[drag.sourceRow].count == 1
+
+            if commit,
+               let targetRow = finalTargetRow,
+               targetRow != drag.sourceRow,
+               !isNoOpBottomNewRow,
+               let model {
+                let result = model.moveBook(drag.bookID, toRow: targetRow, usableWidth: lastUsableWidthPt)
+                if case .moved = result {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    recentlyDroppedBookID = drag.bookID
+                    // Immediately sync so the new physical shelf position renders without waiting for next SwiftUI pass.
+                    sync(
+                        model: model,
+                        focusedBookID: lastSyncedFocusedID,
+                        viewportSize: lastSyncedViewport,
+                        dark: lastAppliedDark ?? false
+                    )
+                    return
+                }
+            }
+
+            // Bounce smoothly back into its original shelf slot
+            if let entity = bookEntities[drag.bookID] {
+                let home = Transform(
+                    scale: .one,
+                    rotation: simd_quatf(angle: 0, axis: [0, 1, 0]),
+                    translation: drag.originalPosition
+                )
+                entity.move(to: home, relativeTo: bookcaseEntity, duration: reduceMotion ? 0.12 : 0.24, timingFunction: .easeOut)
+            }
+            bookShadowEntities[drag.bookID]?.isEnabled = true
+            if model?.lastReadBook?.id == drag.bookID {
+                ribbonEntity?.isEnabled = true
+            }
+            updateScrollContentSize(viewportSize: lastSyncedViewport)
+        }
+
+        private func showGhostSlot(inRow targetRow: Int, width w: Float, height h: Float) {
+            clearDragIndicators()
+
+            let slotStartX = rowRightCursorX[targetRow] ?? (-innerWidthMeters / 2 + 0.004)
+            let centerX = min(innerWidthMeters / 2 - 0.004 - w / 2, slotStartX + w / 2)
+            let tierTopY = -topCrownHeight - Float(targetRow) * tierStep
+            let floorTopY = tierTopY - compartmentHeight
+            let bookCenterZ = plankFrontZ - bookInsetFromFrontLip - BookSpine3DAssets.bookDepthMeters / 2
+
+            // Gently slide that row's bookend out of the way so the ghost preview sits cleanly in its exact landing spot
+            if let bookend = rowBookendEntities[targetRow] {
+                bookend.isEnabled = false
+                lastMovedBookendRow = targetRow
+            }
+
+            let ghost = Entity()
+            let boxMesh = MeshResource.generateBox(size: [w, h, BookSpine3DAssets.bookDepthMeters], cornerRadius: 0.002)
+            var fillMat = UnlitMaterial(applyPostProcessToneMap: false)
+            fillMat.color = .init(tint: UIColor(red: 0.95, green: 0.86, blue: 0.66, alpha: 0.22))
+            fillMat.blending = .transparent(opacity: .init(floatLiteral: 1.0))
+            let body = ModelEntity(mesh: boxMesh, materials: [fillMat])
+            body.position = SIMD3(0, h / 2, 0)
+            ghost.addChild(body)
+
+            // Crisp warm-gold front frame outline so the target slot reads unmistakably inside the mahogany alcove
+            let frontZ = BookSpine3DAssets.bookDepthMeters / 2 + 0.002
+            var rimMat = UnlitMaterial(applyPostProcessToneMap: false)
+            rimMat.color = .init(tint: UIColor(red: 0.96, green: 0.89, blue: 0.72, alpha: 0.86))
+            rimMat.blending = .transparent(opacity: .init(floatLiteral: 1.0))
+            let borderT: Float = 0.0018
+            let topEdge = ModelEntity(mesh: .generateBox(size: [w, borderT, borderT]), materials: [rimMat])
+            topEdge.position = SIMD3(0, h - borderT / 2, frontZ)
+            let botEdge = ModelEntity(mesh: .generateBox(size: [w, borderT, borderT]), materials: [rimMat])
+            botEdge.position = SIMD3(0, borderT / 2, frontZ)
+            let leftEdge = ModelEntity(mesh: .generateBox(size: [borderT, h, borderT]), materials: [rimMat])
+            leftEdge.position = SIMD3(-w / 2 + borderT / 2, h / 2, frontZ)
+            let rightEdge = ModelEntity(mesh: .generateBox(size: [borderT, h, borderT]), materials: [rimMat])
+            rightEdge.position = SIMD3(w / 2 - borderT / 2, h / 2, frontZ)
+            ghost.addChild(topEdge)
+            ghost.addChild(botEdge)
+            ghost.addChild(leftEdge)
+            ghost.addChild(rightEdge)
+
+            ghost.position = SIMD3(centerX, floorTopY + 0.0005, bookCenterZ)
+            bookcaseEntity.addChild(ghost)
+            ghostSlotEntity = ghost
+        }
+
+        private func showBlockedRowHighlight(inRow targetRow: Int) {
+            let tierTopY = -topCrownHeight - Float(targetRow) * tierStep
+            let floorTopY = tierTopY - compartmentHeight
+
+            var stripMat = UnlitMaterial(applyPostProcessToneMap: false)
+            stripMat.color = .init(tint: UIColor(red: 0.88, green: 0.44, blue: 0.34, alpha: 0.55))
+            stripMat.blending = .transparent(opacity: .init(floatLiteral: 1.0))
+            let strip = ModelEntity(
+                mesh: .generateBox(size: [innerWidthMeters - 0.004, 0.0032, 0.003]),
+                materials: [stripMat]
+            )
+            strip.position = SIMD3(0, floorTopY + 0.0022, plankFrontZ - 0.004)
+            bookcaseEntity.addChild(strip)
+            blockedStripEntity = strip
+        }
+
+        private func clearDragIndicators() {
+            ghostSlotEntity?.removeFromParent()
+            ghostSlotEntity = nil
+            blockedStripEntity?.removeFromParent()
+            blockedStripEntity = nil
+            if let row = lastMovedBookendRow {
+                rowBookendEntities[row]?.isEnabled = true
+                lastMovedBookendRow = nil
+            }
+        }
+
+        /// Appends one matching mahogany empty tier at the bottom when all existing visible
+        /// tiers are already occupied during a drag gesture.
+        private func appendTemporaryDragBottomTier(tierIndex: Int, dark: Bool) {
+            removeTemporaryDragBottomTier()
+            let wood = BookcasePBRTextures.woodMaterials(dark: dark)
+            let tileM = BookcasePBRTextures.woodTileMeters
+            let backZ = plankFrontZ - cabinetDepth
+            let tierTopY = -topCrownHeight - Float(tierIndex) * tierStep
+            let floorTopY = tierTopY - compartmentHeight
+            let plankCenterY = floorTopY - plankThickness / 2
+            let midY = tierTopY - compartmentHeight / 2
+
+            let container = Entity()
+
+            let backboard = ModelEntity(
+                mesh: MeshResource.generatePlane(width: innerWidthMeters + 0.004, height: compartmentHeight + 0.004),
+                materials: [wood.backboard]
+            )
+            backboard.position = SIMD3(0, midY, backZ + 0.002)
+            container.addChild(backboard)
+
+            let innerSideWallMesh = MeshResource.generatePlane(width: cabinetDepth + 0.002, height: compartmentHeight + 0.004)
+            let leftWall = ModelEntity(mesh: innerSideWallMesh, materials: [wood.innerSideWallLeft])
+            leftWall.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
+            leftWall.position = SIMD3(-innerWidthMeters / 2 + 0.0005, midY, plankFrontZ - cabinetDepth / 2 + 0.001)
+            container.addChild(leftWall)
+
+            let rightWall = ModelEntity(mesh: innerSideWallMesh, materials: [wood.innerSideWallRight])
+            rightWall.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 1, 0])
+            rightWall.position = SIMD3(innerWidthMeters / 2 - 0.0005, midY, plankFrontZ - cabinetDepth / 2 + 0.001)
+            container.addChild(rightWall)
+
+            // Side stile extensions so left/right mahogany frame continues seamlessly down the new tier
+            let stileExtSize = SIMD3<Float>(sideStileWidth, tierStep + 0.02, cabinetDepth + 0.004)
+            if let leftExtMesh = makeBeveledStileMesh(size: stileExtSize, tileMeters: tileM, bevelInnerRight: true) {
+                let leftExt = ModelEntity(mesh: leftExtMesh, materials: [wood.sideStileFront])
+                leftExt.position = SIMD3(-(innerWidthMeters / 2 + sideStileWidth / 2), midY - plankThickness / 2, plankFrontZ - cabinetDepth / 2 + 0.002)
+                container.addChild(leftExt)
+            }
+            if let rightExtMesh = makeBeveledStileMesh(size: stileExtSize, tileMeters: tileM, bevelInnerRight: false) {
+                let rightExt = ModelEntity(mesh: rightExtMesh, materials: [wood.sideStileFront])
+                rightExt.position = SIMD3(innerWidthMeters / 2 + sideStileWidth / 2, midY - plankThickness / 2, plankFrontZ - cabinetDepth / 2 + 0.002)
+                container.addChild(rightExt)
+            }
+
+            let plankSize = SIMD3<Float>(innerWidthMeters + 0.004, plankThickness, cabinetDepth)
+            if let plankMesh = makeBeveledFrontPlankMesh(size: plankSize, tileMeters: tileM, bevel: 0.0020) {
+                let plank = ModelEntity(mesh: plankMesh, materials: [wood.plankFront])
+                plank.position = SIMD3(0, plankCenterY, plankFrontZ - cabinetDepth / 2)
+                container.addChild(plank)
+            }
+
+            let floorTop = ModelEntity(
+                mesh: MeshResource.generatePlane(width: innerWidthMeters + 0.004, depth: cabinetDepth - 0.0020),
+                materials: [wood.shelfFloor]
+            )
+            floorTop.position = SIMD3(0, floorTopY + 0.0002, plankFrontZ - cabinetDepth / 2 - 0.0012)
+            container.addChild(floorTop)
+
+            bookcaseEntity.addChild(container)
+            extraDragTierEntity = container
+        }
+
+        private func removeTemporaryDragBottomTier() {
+            extraDragTierEntity?.removeFromParent()
+            extraDragTierEntity = nil
+        }
+
+        private func unprojectToPlane(point: CGPoint, planeZ: Float, in arView: ARView) -> SIMD3<Float>? {
+            guard let ray = arView.ray(through: point), abs(ray.direction.z) > 0.0001 else { return nil }
+            let t = (planeZ - ray.origin.z) / ray.direction.z
+            guard t > 0 else { return nil }
+            return ray.origin + ray.direction * t
+        }
+
+        private func startAutoScroll() {
+            stopAutoScroll()
+            let link = CADisplayLink(target: self, selector: #selector(handleAutoScrollTick(_:)))
+            link.add(to: .main, forMode: .common)
+            autoScrollDisplayLink = link
+        }
+
+        private func stopAutoScroll() {
+            autoScrollDisplayLink?.invalidate()
+            autoScrollDisplayLink = nil
+        }
+
+        @objc private func handleAutoScrollTick(_ link: CADisplayLink) {
+            guard activeDrag != nil, let host else {
+                stopAutoScroll()
+                return
+            }
+            let viewportH = Double(host.bounds.height)
+            let velocity = BookcaseDragMath.edgeAutoScrollVelocity(
+                touchY: Double(latestDragTouchPoint.y),
+                viewportHeight: viewportH
+            )
+            guard abs(velocity) > 0.5 else { return }
+
+            let dt = min(0.05, max(0.001, link.targetTimestamp - link.timestamp))
+            let maxOffset = max(0, host.scrollView.contentSize.height - host.bounds.height)
+            let nextY = min(maxOffset, max(0, host.scrollView.contentOffset.y + CGFloat(velocity * dt)))
+            if abs(nextY - host.scrollView.contentOffset.y) > 0.1 {
+                host.scrollView.contentOffset.y = nextY
+                syncCameraToScrollOffset()
+                updateDraggedBookTransform()
+                evaluateDragTarget()
+            }
         }
 
         // MARK: - Raycast Tap Selection & Screen Projection
 
         @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
-            guard recognizer.state == .ended, let host else { return }
+            guard recognizer.state == .ended, activeDrag == nil, let host else { return }
             let point = recognizer.location(in: host.arView)
             guard let hitEntity = host.arView.entity(at: point) else { return }
 

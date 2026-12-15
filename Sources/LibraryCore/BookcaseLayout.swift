@@ -338,3 +338,49 @@ public struct BookcaseLayout: Equatable, Codable, Sendable {
         return true
     }
 }
+
+/// Pure geometric math for RealityKit 3D bookcase cross-row drag targeting and
+/// screen-edge auto-scrolling, shared between UI and unit tests.
+public enum BookcaseDragMath {
+    /// Maps a 3D world Y coordinate inside the bookcase to the target logical row index.
+    /// - Tiers `0..<occupiedRowCount` map directly to existing rows.
+    /// - Any visible empty tier below the occupied rows maps to `occupiedRowCount`
+    ///   (which `BookcaseLayout.move(_:toRow:)` interprets as "create new bottom tier").
+    public static func targetRowIndex(
+        worldY: Float,
+        topCrownHeight: Float,
+        tierStep: Float,
+        occupiedRowCount: Int,
+        displayedTierCount: Int
+    ) -> Int {
+        guard occupiedRowCount > 0, tierStep > 0 else { return 0 }
+        let rawFloat = (-topCrownHeight - worldY) / tierStep
+        let maxVisualTier = max(occupiedRowCount - 1, displayedTierCount - 1)
+        let visualTier = min(maxVisualTier, max(0, Int(floor(rawFloat))))
+        if visualTier >= occupiedRowCount {
+            return occupiedRowCount
+        }
+        return visualTier
+    }
+
+    /// Computes vertical edge auto-scroll velocity in points/second during a 3D book drag.
+    /// Negative values scroll upward (toward earlier tiers), positive values scroll downward.
+    public static func edgeAutoScrollVelocity(
+        touchY: Double,
+        viewportHeight: Double,
+        edgeZone: Double = 78,
+        maxPointsPerSecond: Double = 420
+    ) -> Double {
+        guard viewportHeight > edgeZone * 2, edgeZone > 0 else { return 0 }
+        if touchY < edgeZone {
+            let t = max(0, min(1, (edgeZone - touchY) / edgeZone))
+            return -maxPointsPerSecond * t * t
+        }
+        let bottomStart = viewportHeight - edgeZone
+        if touchY > bottomStart {
+            let t = max(0, min(1, (touchY - bottomStart) / edgeZone))
+            return maxPointsPerSecond * t * t
+        }
+        return 0
+    }
+}
