@@ -123,6 +123,7 @@ struct ReaderHelpSheet: View {
                     .font(ElsepageFont.studySectionTitle)
                     .tracking(0.4)
                     .lineSpacing(5)
+                    .foregroundStyle(ElsepageColor.textPrimary)
                 if let chapter = model.chapterTitle {
                     Text(chapter)
                         .font(.caption)
@@ -136,6 +137,7 @@ struct ReaderHelpSheet: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(ElsepageColor.textSecondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }

@@ -15,7 +15,7 @@ struct PerfDiagnosticsView: View {
             if rows.isEmpty {
                 Text("暂无采样——DEBUG 构建下会在阅读 / 键盘 / 流式 / 排版时自动采集。")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ElsepageColor.textSecondary)
             } else {
                 ForEach(rows) { row in
                     LabeledContent(row.name, value: Self.fmt(row.sample))

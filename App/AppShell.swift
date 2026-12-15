@@ -91,7 +91,7 @@ struct AppShell: View {
             guard old != new, !reduceMotion else { return }
             // Soft cross-fade brightness buffer (0.22s easeInOut): eases the
             // jump between deep rosewood and warm cotton paper.
-            tabVeilIsShelf = new == .library
+            tabVeilIsShelf = old == .library
             tabVeilOpacity = 0.55
             DispatchQueue.main.async {
                 withAnimation(.easeInOut(duration: 0.22)) {
@@ -389,10 +389,13 @@ private final class ElsepageSplitBarHost: UIView {
         guard var configuration = composeButton.configuration else { return }
         // Liquid Glass ignores `baseForegroundColor` for symbol images, so the
         // delete target carries its own tint.
-        configuration.image = isDeleteTarget
-            ? UIImage(systemName: "trash")?.withTintColor(.systemRed, renderingMode: .alwaysOriginal)
-            : UIImage(systemName: "plus")
-        configuration.baseForegroundColor = .label
+        let iconTint = isDeleteTarget
+            ? UIColor(Color.elsepageDanger)
+            : UIColor(Color.elsepageInteractive)
+        configuration.image = (isDeleteTarget
+            ? UIImage(systemName: "trash")
+            : UIImage(systemName: "plus"))?.withTintColor(iconTint, renderingMode: .alwaysOriginal)
+        configuration.baseForegroundColor = iconTint
         composeButton.configuration = configuration
         composeButton.accessibilityLabel = isDeleteTarget ? "删除正在拖动的书" : "导入 EPUB"
     }
@@ -490,7 +493,7 @@ private struct ElsepageMaterialTabBar: View {
                 Button(action: onImport) {
                     Image(systemName: isDeleteTarget ? "trash" : "plus")
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(isDeleteTarget ? Color.red : Color.elsepageTextPrimary)
+                        .foregroundStyle(isDeleteTarget ? ElsepageColor.danger : ElsepageColor.accent)
                         .frame(width: 56, height: 56)
                         .contentShape(Circle())
                 }
@@ -519,7 +522,7 @@ private struct ElsepageMaterialTabBar: View {
             Haptics.tabSwitched()
             selection = tab
         } label: {
-            Image(systemName: tab.symbol)
+            Image(systemName: isSelected ? tab.selectedSymbol : tab.symbol)
                 .font(.system(size: 21, weight: .semibold))
                 .foregroundStyle(isSelected ? Color.elsepageInteractive : Color.elsepageTextSecondary)
                 .frame(maxWidth: .infinity, minHeight: 56)

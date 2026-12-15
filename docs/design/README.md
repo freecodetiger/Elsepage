@@ -22,6 +22,9 @@
 | [Design System Guide](04-design-system-guide.md) | 语义色、字体、间距、圆角、边框/阴影、动效、组件状态；架构决定与使用规则 |
 | [Component Catalog](04-component-catalog.md) | 按钮/图标按钮/列表行/标题/输入/卡片/空载错误/Banner/Toast 的状态与 API、快照 |
 | [Migration Guidelines](04-migration-guidelines.md) | 逐屏迁移顺序、旧 token 映射、单屏步骤、验收清单与依赖边界 |
+| [CJK 排版标准](09-cjk-typography-standard.md) | 中日移动端防疲劳排版：1.6× 行高、零字距、单层卡片、瑞士数字日期与 WCAG AA |
+| [3D 私人书柜规范](10-library-bookcase-spec.md) | 3D 深红木私人书柜（Build 25）——全站美学北极星与既定成品 |
+| [私人书房全应用重构规范](11-private-study-redesign-spec.md) | 暖棉纸 × 松黛绿 × 夜读台灯全应用重塑；2026-12-16 Phase 1–4 代码落地，待真机验收 |
 | [底部玻璃分体菜单](05-split-tab-bar.md) | 三 Tab 玻璃胶囊 + 右侧加号；iOS 26 glass / iOS 18 material / 减弱透明度 / 键盘 / 无障碍兜底；已落地 |
 | [顶部标题行](06-header-row.md) | 大标题与右侧玻璃胶囊同一行；书架移除排序/导入按钮；自绘搜索框与键盘兜底；已落地 |
 | [阅读体验重构报告](05-reader-redesign-report.md) | 阅读 chrome、排版、目录、选区/高亮、笔记、问答流式与错误、引用回跳；前后截图、问题映射、构建与未解决项 |

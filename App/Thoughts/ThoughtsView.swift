@@ -98,7 +98,7 @@ struct ThoughtsView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .foregroundStyle(ElsepageColor.accent)
                         .frame(width: ElsepageSpacing.touchTarget, height: ElsepageSpacing.touchTarget)
                         .contentShape(Circle())
                 }
@@ -119,7 +119,7 @@ struct ThoughtsView: View {
                 } label: {
                     Image(systemName: grouping == .timeline ? "calendar" : "books.vertical")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .foregroundStyle(ElsepageColor.accent)
                         .frame(width: ElsepageSpacing.touchTarget, height: ElsepageSpacing.touchTarget)
                         .contentShape(Circle())
                 }
@@ -173,6 +173,7 @@ struct ThoughtsView: View {
                 Text("想法")
                     .font(ElsepageFont.studyPageTitle)
                     .tracking(0.8)
+                    .lineSpacing(4)
                     .foregroundStyle(ElsepageColor.textPrimary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
@@ -312,12 +313,15 @@ struct ThoughtsView: View {
                 seed: ElsepageBookCoverMetrics.seed(for: book.id.rawValue),
                 showsShadow: true,
                 width: 42,
-                cornerRadius: 3
+                cornerRadius: 3,
+                height: 60,
+                shadow: ElsepageShadow(color: .black.opacity(0.12), radius: 4, y: 2)
             )
             VStack(alignment: .leading, spacing: 3) {
                 Text(book.title)
                     .font(ElsepageFont.studyBookTitle)
                     .tracking(0.2)
+                    .lineSpacing(4)
                     .foregroundStyle(ElsepageColor.textPrimary)
                     .lineLimit(2)
                 if let author = book.author, !author.isEmpty {
@@ -382,7 +386,9 @@ private struct ThoughtEntryRow: View {
                     seed: ElsepageBookCoverMetrics.seed(for: entry.book.id.rawValue),
                     showsShadow: true,
                     width: 34,
-                    cornerRadius: 3
+                    cornerRadius: 3,
+                    height: 48,
+                    shadow: ElsepageShadow(color: .black.opacity(0.12), radius: 4, y: 2)
                 )
             }
 
@@ -572,12 +578,15 @@ private struct ThoughtRecordHeader: View {
                     seed: ElsepageBookCoverMetrics.seed(for: entry.book.id.rawValue),
                     showsShadow: true,
                     width: 34,
-                    cornerRadius: 3
+                    cornerRadius: 3,
+                    height: 48,
+                    shadow: ElsepageShadow(color: .black.opacity(0.12), radius: 4, y: 2)
                 )
                 VStack(alignment: .leading, spacing: 3) {
                     Text(entry.book.title)
                         .font(ElsepageFont.studyBookTitle)
                         .tracking(0.2)
+                        .lineSpacing(4)
                         .foregroundStyle(ElsepageColor.textPrimary)
                         .lineLimit(2)
                     Text(ElsepageDateFormat.compactFullDate(entry.reflection.createdAt))

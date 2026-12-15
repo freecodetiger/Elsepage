@@ -12,8 +12,8 @@ repeated raw visual constants.
   `.studyPaperCanvas()` surface modifier for Private Study screens.
 - `ElsepageComponents.swift` — shared icon button, book cover, search field,
   and floating glass helpers.
-- `ElsepageTheme.swift` — legacy `Color.elsepage*` palette bridge and
-  key-moment motion helpers.
+- `ElsepageTheme.swift` — `Color.elsepage*` palette bridge from
+  `ElsepagePalette`. Motion tokens live in `ElsepageMotion` (`ElsepageDesignTokens.swift`).
 
 ## Rules
 

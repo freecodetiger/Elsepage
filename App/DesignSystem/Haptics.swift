@@ -23,7 +23,7 @@ enum Haptics {
 
     /// 藏书票成就解锁：纸面压印触感（轻 soft + 0.08s 后 success）。
     static func exLibrisStamped() {
-        UIImpactFeedbackGenerator(style: .soft, intensity: 0.65).impactOccurred()
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.65)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         }
@@ -36,22 +36,22 @@ enum Haptics {
 
     /// 关键卡片展开（想法/记忆卡片）。
     static func cardExpanded() {
-        UIImpactFeedbackGenerator(style: .soft, intensity: 0.65).impactOccurred()
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.65)
     }
 
     /// 底部 Tab 切换（厚棉纸轻触）。
     static func tabSwitched() {
-        UIImpactFeedbackGenerator(style: .soft, intensity: 0.65).impactOccurred()
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.65)
     }
 
     /// 会话里发送一条「继续说」（轻确认；保留既有触感）。
     static func followUpSent() {
-        UIImpactFeedbackGenerator(style: .soft, intensity: 0.65).impactOccurred()
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.65)
     }
 
     /// 阅读器内高亮落笔。
     static func highlightCreated() {
-        UIImpactFeedbackGenerator(style: .soft, intensity: 0.65).impactOccurred()
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.65)
     }
 
     /// 阅读器内标注删除。
@@ -66,6 +66,6 @@ enum Haptics {
     }
 
     static func bookPulled() {
-        UIImpactFeedbackGenerator(style: .soft, intensity: 0.65).impactOccurred()
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.65)
     }
 }

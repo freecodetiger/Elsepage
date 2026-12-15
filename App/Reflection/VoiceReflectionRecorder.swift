@@ -757,7 +757,7 @@ private struct WaveformScrubber: View {
                         remaining.addRect(rect)
                     }
                 }
-                context.fill(remaining, with: .color(Color.secondary.opacity(0.28)))
+                context.fill(remaining, with: .color(ElsepageColor.border))
                 context.fill(played, with: .color(Color.elsepageInteractive))
 
                 let playheadX = min(max(0, progress), 1) * size.width

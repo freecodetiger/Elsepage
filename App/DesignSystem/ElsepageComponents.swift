@@ -142,12 +142,13 @@ struct ElsepageBookCover: View {
     let seed: Int
     let showsShadow: Bool
     let cornerRadius: CGFloat
-    /// Rendered width; height always follows the 2:3 cover ratio. It is passed
-    /// in rather than negotiated because a resizable `Image` reports its own
-    /// pixel size as its ideal size — so a cover that is allowed to size itself
-    /// inside a flexible grid cell comes out wider than the column, and
-    /// `scaledToFill` then leaves the artwork sitting short in its own box.
+    /// Rendered width; height follows the 2:3 cover ratio unless `height` is
+    /// explicitly supplied (mini notebook covers use the editorial 34×48 / 42×60
+    /// proportion). A resizable `Image` reports its own pixel size as ideal size,
+    /// so the box is stated explicitly.
     let width: CGFloat
+    let fixedHeight: CGFloat?
+    let shadowOverride: ElsepageShadow?
 
     init(
         image: UIImage?,
@@ -156,7 +157,9 @@ struct ElsepageBookCover: View {
         seed: Int,
         showsShadow: Bool = true,
         width: CGFloat,
-        cornerRadius: CGFloat = ElsepageBookCoverMetrics.cornerRadius
+        cornerRadius: CGFloat = ElsepageBookCoverMetrics.cornerRadius,
+        height: CGFloat? = nil,
+        shadow: ElsepageShadow? = nil
     ) {
         self.image = image
         self.title = title
@@ -165,10 +168,16 @@ struct ElsepageBookCover: View {
         self.showsShadow = showsShadow
         self.width = width
         self.cornerRadius = cornerRadius
+        self.fixedHeight = height
+        self.shadowOverride = shadow
     }
 
     private var size: CGSize {
-        CGSize(width: width, height: width / ElsepageBookCoverMetrics.aspectRatio)
+        CGSize(width: width, height: fixedHeight ?? width / ElsepageBookCoverMetrics.aspectRatio)
+    }
+
+    private var resolvedShadow: ElsepageShadow {
+        showsShadow ? (shadowOverride ?? .cover) : .none
     }
 
     /// A real cover already carries its own title and artwork; stamping the EPUB
@@ -276,9 +285,9 @@ struct ElsepageBookCover: View {
             }
         }
         .shadow(
-            color: showsShadow ? ElsepageBookCoverMetrics.shadowColor : .clear,
-            radius: showsShadow ? ElsepageBookCoverMetrics.shadowRadius : 0,
-            y: showsShadow ? ElsepageBookCoverMetrics.shadowY : 0
+            color: resolvedShadow.color,
+            radius: resolvedShadow.radius,
+            y: resolvedShadow.y
         )
         .accessibilityHidden(true)
     }
@@ -487,7 +496,7 @@ struct ElsepageFloatingGlassButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(ElsepageColor.textPrimary)
+                .foregroundStyle(ElsepageColor.accent)
                 .frame(width: ElsepageSpacing.touchTarget, height: ElsepageSpacing.touchTarget)
                 .contentShape(Circle())
         }

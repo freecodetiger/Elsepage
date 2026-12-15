@@ -220,8 +220,9 @@ struct FocusedBookOverlay: View {
             } label: {
                 VStack(spacing: 6) {
                     Text(book.title)
-                        .font(.system(.title3, design: .default, weight: .regular))
-                        .lineSpacing(6)
+                        .font(ElsepageFont.studySectionTitle)
+                        .tracking(0.4)
+                        .lineSpacing(5)
                         .foregroundStyle(ElsepageColor.textPrimary)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)

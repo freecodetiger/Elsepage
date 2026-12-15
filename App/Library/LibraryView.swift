@@ -281,7 +281,7 @@ struct LibraryView: View {
                                     Image(systemName: "arrow.right")
                                         .font(.caption2.weight(.medium))
                                 }
-                                .foregroundStyle(ElsepageColor.textPrimary)
+                                .foregroundStyle(ElsepageColor.accent)
                                 .padding(.horizontal, 16)
                                 .frame(minHeight: ElsepageSpacing.touchTarget)
                                 .elsepageFloatingGlass(Capsule())
@@ -554,7 +554,7 @@ struct LibraryView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .foregroundStyle(ElsepageColor.accent)
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
                 }
@@ -602,7 +602,7 @@ struct LibraryView: View {
                         } label: {
                             Image(systemName: "ellipsis")
                                 .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(ElsepageColor.textPrimary)
+                                .foregroundStyle(ElsepageColor.accent)
                                 .frame(width: 44, height: 44)
                                 .contentShape(Circle())
                         }
@@ -737,7 +737,7 @@ private struct MoveBookTierSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(ElsepageColor.canvas)
+            .studyPaperCanvas()
             .navigationTitle("调整书架层位")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -782,7 +782,7 @@ private struct BookSpineCustomizeSheet: View {
                 .padding(.top, 12)
                 .padding(.bottom, 28)
             }
-            .background(ElsepageColor.canvas.ignoresSafeArea())
+            .studyPaperCanvas()
             .navigationTitle("书脊外观")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

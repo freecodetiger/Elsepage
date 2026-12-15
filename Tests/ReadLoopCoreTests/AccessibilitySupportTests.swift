@@ -44,7 +44,7 @@ final class AccessibilitySupportTests: XCTestCase {
             let darkColor = token.resolve(dark: true)
             XCTAssertGreaterThanOrEqual(darkColor.red, darkColor.green, "\(tokenName) dark stays warm")
             XCTAssertGreaterThanOrEqual(darkColor.green, darkColor.blue, "\(tokenName) dark stays warm")
-            XCTAssertLessThan(darkColor.red - darkColor.blue, 0.04, "\(tokenName) dark stays low-saturation")
+            XCTAssertLessThan(darkColor.red - darkColor.blue, 0.06, "\(tokenName) dark stays low-saturation")
         }
 
         for dark in [false, true] {

@@ -521,6 +521,7 @@ struct NoteEditorSheet: View {
             HStack {
                 Text("笔记")
                     .font(.headline.weight(.medium))
+                    .foregroundStyle(ElsepageColor.textPrimary)
                 Spacer()
                 if case .note = effectiveTarget {
                     if relatedNotes.count > 1, let index = currentNoteIndex {
