@@ -12,20 +12,30 @@ struct RAGManagementView: View {
             if model.isLoading && model.statuses.isEmpty {
                 ProgressView("正在读取检索状态…")
             } else if model.statuses.isEmpty {
-                ContentUnavailableView(
-                    "还没有书籍",
-                    systemImage: "books.vertical",
-                    description: Text("导入 EPUB 后，这里会显示每本书的检索进度。")
-                )
+                VStack(spacing: 10) {
+                    Text("书房里还没有可检索的书。")
+                        .font(ElsepageFont.studyEmptyWhisper)
+                        .tracking(0.5)
+                        .lineSpacing(8)
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .multilineTextAlignment(.center)
+                    Text("导入 EPUB 后，这里会显示每本书的检索进度。")
+                        .font(.footnote)
+                        .foregroundStyle(ElsepageColor.textTertiary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 24)
             } else {
                 List(model.statuses) { status in
                     statusRow(status)
+                        .listRowBackground(ElsepageColor.surface)
                 }
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
             }
         }
-        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .studyPaperCanvas()
+        .tint(.elsepageInteractive)
         .navigationTitle("检索 (RAG)")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.reload() }
@@ -48,15 +58,15 @@ struct RAGManagementView: View {
                     .tint(.elsepageInteractive)
                     .accessibilityLabel("语义索引进度")
                     .accessibilityValue(Text(semanticLabel(status)))
-                Text(semanticLabel(status)).font(.caption).foregroundStyle(.secondary)
+                Text(semanticLabel(status)).font(.caption).foregroundStyle(ElsepageColor.textSecondary)
             }
             if status.totalResources > 0, status.state != .ready {
                 ProgressView(value: status.lexicalFraction)
-                    .tint(.secondary)
+                    .tint(ElsepageColor.textSecondary)
                     .accessibilityLabel("词法索引进度")
                     .accessibilityValue(Text("词法索引 \(min(status.nextResourceOrdinal, status.totalResources))/\(status.totalResources)"))
                 Text("词法索引 \(min(status.nextResourceOrdinal, status.totalResources))/\(status.totalResources)")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(ElsepageColor.textSecondary)
                     .accessibilityHidden(true)
             }
             if let error = status.lastError {
@@ -89,7 +99,7 @@ struct RAGManagementView: View {
 
     @ViewBuilder private func badge(_ state: BookIndexState) -> some View {
         let (text, color): (String, Color) = switch state {
-        case .pending: ("等待中", Color.secondary)
+        case .pending: ("等待中", ElsepageColor.textSecondary)
         case .extracting: ("提取中", ElsepageColor.accent)
         case .lexicalReady: ("词法就绪", Color.elsepageWarning)
         case .embedding: ("语义索引中", Color.elsepageInteractive)

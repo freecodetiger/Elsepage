@@ -33,6 +33,8 @@ struct MyMindView: View {
     @State private var evidenceByMemory: [BrainItemID: MemoryEvidence] = [:]
     @State private var selectedThought: Thought?
     @State private var selectedQuestion: Question?
+    @State private var questionBookTitles: [BrainItemID: String] = [:]
+    @State private var loadedQuestionBooks: Set<BrainItemID> = []
     @State private var discussingItem: BrainItem?
     @State private var editingThought: Thought?
     @State private var editingQuestion: Question?
@@ -121,7 +123,7 @@ struct MyMindView: View {
             .toolbar(.hidden, for: .navigationBar)
             // 看法沉淀 (PRD §10.3): the first memories forming (and the empty state
             // handing over to them) land as a quiet cross-fade.
-            .animation(ElsepageTheme.Motion.moment(reduceMotion), value: model.memories.isEmpty)
+            .animation(ElsepageMotion.moment(reduceMotion), value: model.memories.isEmpty)
             .navigationDestination(isPresented: $showsAchievements) { achievementsDestination }
             .task { await model.reload() }
         }
@@ -181,7 +183,7 @@ struct MyMindView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .foregroundStyle(ElsepageColor.accent)
                         .frame(width: ElsepageSpacing.touchTarget, height: ElsepageSpacing.touchTarget)
                         .contentShape(Circle())
                 }
@@ -295,7 +297,7 @@ struct MyMindView: View {
         .navigationDestination(item: $selectedThought) { brainThoughtDestination($0) }
         .navigationDestination(item: $selectedQuestion) { brainQuestionDestination($0) }
         // Memory 更新 (PRD §10.3): confirmations/edits settle without a jump cut.
-        .animation(ElsepageTheme.Motion.moment(reduceMotion), value: model.memories.map(\.id))
+        .animation(ElsepageMotion.moment(reduceMotion), value: model.memories.map(\.id))
         .refreshable { await model.reload() }
     }
 
@@ -305,6 +307,7 @@ struct MyMindView: View {
                 Text("我的")
                     .font(ElsepageFont.studyPageTitle)
                     .tracking(0.8)
+                    .lineSpacing(4)
                     .foregroundStyle(ElsepageColor.textPrimary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
@@ -421,9 +424,12 @@ struct MyMindView: View {
         } else {
             VStack(spacing: 0) {
                 ForEach(filteredQuestions, id: \.id) { question in
-                    MindQuestionCard(question: question) {
+                    MindQuestionCard(question: question, bookTitle: questionBookTitles[question.id]) {
                         Haptics.cardExpanded()
                         selectedQuestion = question
+                    }
+                    .task(id: question.id) {
+                        await loadQuestionBookTitle(for: question)
                     }
                 }
             }
@@ -458,7 +464,7 @@ struct MyMindView: View {
                             }
                         } label: {
                             HStack(spacing: 8) {
-                                Text("已失效")
+                                Text("已归档记忆")
                                     .font(.footnote.weight(.medium))
                                     .foregroundStyle(ElsepageColor.textSecondary)
                                 Text(String(format: "%02d", filteredRetiredMemories.count))
@@ -473,7 +479,7 @@ struct MyMindView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("已失效记忆 \(filteredRetiredMemories.count) 条")
+                        .accessibilityLabel("已归档记忆 \(filteredRetiredMemories.count) 条")
 
                         if showsRetiredMemories {
                             VStack(spacing: 0) {
@@ -538,11 +544,18 @@ struct MyMindView: View {
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("EX LIBRIS · 已收藏 \(unlockedDates.count) / \(Achievement.all.count) 枚")
-                    .font(ElsepageFont.studyMeta)
-                    .tracking(0.6)
-                    .foregroundStyle(ElsepageColor.textTertiary)
-                    .padding(.horizontal, ElsepageSpacing.page)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("藏书票")
+                        .font(ElsepageFont.studySectionTitle)
+                        .tracking(0.4)
+                        .lineSpacing(5)
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                    Text("EX LIBRIS · 已收藏 \(unlockedDates.count) / \(Achievement.all.count) 枚")
+                        .font(ElsepageFont.studyMeta)
+                        .tracking(0.6)
+                        .foregroundStyle(ElsepageColor.textTertiary)
+                }
+                .padding(.horizontal, ElsepageSpacing.page)
 
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(Array(Achievement.all.enumerated()), id: \.element.id) { index, definition in
@@ -559,7 +572,7 @@ struct MyMindView: View {
             .padding(.bottom, 32)
         }
         .studyPaperCanvas()
-        .navigationTitle("藏书票")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
     }
@@ -624,6 +637,20 @@ struct MyMindView: View {
             }
         )
         .toolbar(.visible, for: .navigationBar)
+    }
+
+    private func loadQuestionBookTitle(for question: Question) async {
+        guard !loadedQuestionBooks.contains(question.id) else { return }
+        loadedQuestionBooks.insert(question.id)
+        let evidence = await model.brainEvidence(for: .question(question))
+        for row in evidence {
+            if case .reflection = row.source,
+               let context = await model.brainEvidenceContext(for: row),
+               let book = context.book {
+                questionBookTitles[question.id] = book.title
+                return
+            }
+        }
     }
 
     private func row(for memory: BrainMemory) -> some View {
@@ -711,23 +738,28 @@ private struct MindThoughtCard: View {
         case .stable:
             Circle()
                 .fill(ElsepageColor.facetThought)
-                .frame(width: 6, height: 6)
+                .frame(width: 5, height: 5)
         case .evolving:
-            Circle()
-                .fill(ElsepageColor.facetThought.opacity(0.55))
-                .frame(width: 6, height: 6)
+            ZStack {
+                Circle()
+                    .stroke(ElsepageColor.facetThought.opacity(0.7), lineWidth: 0.9)
+                Circle()
+                    .fill(ElsepageColor.facetThought)
+                    .scaleEffect(0.55)
+            }
+            .frame(width: 5, height: 5)
         case .reconsidering:
             Circle()
-                .stroke(ElsepageColor.facetThought, lineWidth: 1.2)
-                .frame(width: 6, height: 6)
+                .stroke(ElsepageColor.facetThought, lineWidth: 1.1)
+                .frame(width: 5, height: 5)
         case .emerging:
             Circle()
-                .stroke(ElsepageColor.facetThought.opacity(0.6), lineWidth: 1)
-                .frame(width: 6, height: 6)
+                .stroke(ElsepageColor.facetThought.opacity(0.6), lineWidth: 0.9)
+                .frame(width: 5, height: 5)
         case .archived:
             Circle()
-                .stroke(ElsepageColor.textTertiary.opacity(0.6), lineWidth: 1)
-                .frame(width: 6, height: 6)
+                .stroke(ElsepageColor.textTertiary.opacity(0.6), lineWidth: 0.9)
+                .frame(width: 5, height: 5)
         }
     }
 
@@ -772,7 +804,9 @@ private struct MindThoughtCard: View {
 
 private struct MindQuestionCard: View {
     let question: Question
+    let bookTitle: String?
     let action: () -> Void
+    @ScaledMetric(relativeTo: .subheadline) private var questionFontSize: CGFloat = 15.5
 
     private var isOpenInquiry: Bool {
         question.state == .open || question.state == .exploring
@@ -789,17 +823,24 @@ private struct MindQuestionCard: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text(question.question)
-                        .font(ElsepageFont.studyAssistantBody)
+                        .font(.system(size: questionFontSize, weight: .regular))
                         .lineSpacing(7)
                         .foregroundStyle(ElsepageColor.textPrimary)
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
 
-                    HStack(alignment: .center, spacing: 6) {
+                    HStack(alignment: .center, spacing: 8) {
+                        if let bookTitle {
+                            Text(bookTitle)
+                                .font(ElsepageFont.studyBookTitle)
+                                .tracking(0.2)
+                                .foregroundStyle(ElsepageColor.textTertiary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
                         Text(brainStateLabel(question.state))
                             .font(ElsepageFont.studyMeta)
                             .foregroundStyle(isOpenInquiry ? ElsepageColor.facetQuestion : ElsepageColor.textTertiary)
-                        Spacer(minLength: 8)
                         Text(ElsepageDateFormat.compactMonthDay(question.updatedAt))
                             .font(ElsepageFont.studyMeta)
                             .foregroundStyle(ElsepageColor.textTertiary)
@@ -866,7 +907,7 @@ private struct MemoryRow: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text(memory.content)
-                            .font(ElsepageFont.cjkBody)
+                            .font(.system(.subheadline, design: .default, weight: .regular))
                             .lineSpacing(6)
                             .strikethrough(isRetired, color: ElsepageColor.textTertiary)
                             .foregroundStyle(isRetired ? ElsepageColor.textSecondary : ElsepageColor.textPrimary)
@@ -1114,6 +1155,7 @@ private struct ExLibrisPlate: View {
             Text(definition.title)
                 .font(ElsepageFont.studyExLibrisTitle)
                 .tracking(0.6)
+                .lineSpacing(4)
                 .foregroundStyle(isUnlocked ? ElsepageColor.textPrimary : ElsepageColor.textTertiary)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
@@ -1126,7 +1168,7 @@ private struct ExLibrisPlate: View {
             } else {
                 Text(definition.blurb)
                     .font(.caption2)
-                    .foregroundStyle(ElsepageColor.textTertiary.opacity(0.8))
+                    .foregroundStyle(ElsepageColor.textTertiary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
             }

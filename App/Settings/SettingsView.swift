@@ -32,6 +32,7 @@ struct SettingsView: View {
                         statusRow(title: "聊天模型", status: model.chatStatusText, muted: model.chatStatusColorIsMuted, icon: "bubble.left.and.bubble.right")
                     }
                 }
+                .listRowBackground(ElsepageColor.surface)
 
                 Section {
                     Toggle("默认保存录音", isOn: $saveAudioByDefault)
@@ -50,6 +51,7 @@ struct SettingsView: View {
                 } footer: {
                     Text("录音仅在你主动开始录音后生效；打开反思页面不会自动开启麦克风。")
                 }
+                .listRowBackground(ElsepageColor.surface)
 
                 Section("高级") {
                     NavigationLink {
@@ -63,6 +65,7 @@ struct SettingsView: View {
                         )
                     }
                 }
+                .listRowBackground(ElsepageColor.surface)
 
                 Section("数据与隐私") {
                     NavigationLink {
@@ -71,15 +74,18 @@ struct SettingsView: View {
                         statusRow(title: "数据与导出", status: "备份与本地存储", muted: true, icon: "internaldrive")
                     }
                 }
+                .listRowBackground(ElsepageColor.surface)
             }
             .scrollContentBackground(.hidden)
-            .background(ElsepageColor.canvas.ignoresSafeArea())
+            .studyPaperCanvas()
+            .tint(.elsepageInteractive)
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .task { await model.loadAll() }
             .onDisappear { model.clearTransientSecrets() }
         }
+        .tint(.elsepageInteractive)
     }
 
     private func normalizedIdentity(_ value: String, fallback: String) -> String {
@@ -97,7 +103,7 @@ struct SettingsView: View {
                 Text(title)
                 Text(status)
                     .font(.caption)
-                    .foregroundStyle(muted ? Color.secondary : Color.elsepageSuccess)
+                    .foregroundStyle(muted ? ElsepageColor.textSecondary : ElsepageColor.success)
             }
         }
         // A11Y-02: title + live status read as one stop.
@@ -147,6 +153,7 @@ struct ChatProviderView: View {
                     .autocorrectionDisabled()
                     .privacySensitive()
             }
+            .listRowBackground(ElsepageColor.surface)
 
             Section {
                 Button("保存配置") { Task { _ = await model.save() } }
@@ -159,14 +166,17 @@ struct ChatProviderView: View {
             } footer: {
                 Text("预设会自动使用服务商的官方接口地址：Anthropic 使用原生 Messages API，其余为 OpenAI-compatible。API Key 只保存在本机 Keychain。测试连接使用当前填写的服务商、模型与 Key；模型名请按服务商控制台填写。")
             }
+            .listRowBackground(ElsepageColor.surface)
             .disabled(model.isWorking)
 
             if let status = model.statusMessage {
                 Section { Label(status, systemImage: "checkmark.circle.fill").foregroundStyle(Color.elsepageSuccess) }
+                .listRowBackground(ElsepageColor.surface)
             }
         }
         .scrollContentBackground(.hidden)
-        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .studyPaperCanvas()
+        .tint(.elsepageInteractive)
         .navigationTitle("聊天模型")
         .navigationBarTitleDisplayMode(.inline)
         .alert("操作失败", isPresented: Binding(
@@ -197,6 +207,7 @@ struct EmbeddingSettingsView: View {
                     set: { enabled in Task { enabled ? await model.enableEmbedding() : await model.disableEmbedding() } }
                 ))
             }
+            .listRowBackground(ElsepageColor.surface)
 
             Section {
                 Picker("Embedding 预设", selection: $model.embeddingPresetSelection) {
@@ -225,17 +236,19 @@ struct EmbeddingSettingsView: View {
                 }
                 Button("测试 Embedding") { Task { await model.testEmbedding() } }
                 if let status = model.embeddingStatusMessage {
-                    Label(status, systemImage: "sparkles").foregroundStyle(.secondary)
+                    Label(status, systemImage: "sparkles").foregroundStyle(ElsepageColor.textSecondary)
                 }
             } header: {
                 Text("Embedding")
             } footer: {
                 Text("为每本书建立向量索引（语义召回）。独立 Base URL 与 API Key（与聊天 Provider 无关）；未配置或失败时自动降级为词法检索。")
             }
+            .listRowBackground(ElsepageColor.surface)
             .disabled(model.isEmbeddingWorking)
         }
         .scrollContentBackground(.hidden)
-        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .studyPaperCanvas()
+        .tint(.elsepageInteractive)
         .navigationTitle("Embedding")
         .navigationBarTitleDisplayMode(.inline)
         .alert("操作失败", isPresented: errorBinding) {
@@ -261,6 +274,7 @@ struct RerankerSettingsView: View {
                     set: { enabled in Task { enabled ? await model.enableReranker() : await model.disableReranker() } }
                 ))
             }
+            .listRowBackground(ElsepageColor.surface)
 
             Section {
                 Picker("Reranker 预设", selection: $model.rerankerPresetSelection) {
@@ -289,17 +303,19 @@ struct RerankerSettingsView: View {
                 }
                 Button("测试 Reranker") { Task { await model.testReranker() } }
                 if let status = model.rerankerStatusMessage {
-                    Label(status, systemImage: "sparkles").foregroundStyle(.secondary)
+                    Label(status, systemImage: "sparkles").foregroundStyle(ElsepageColor.textSecondary)
                 }
             } header: {
                 Text("Reranker")
             } footer: {
                 Text("对召回候选做精排门禁，低相关的不再作为证据发给 Agent。独立 Base URL 与 API Key；未配置或失败时自动使用融合结果。")
             }
+            .listRowBackground(ElsepageColor.surface)
             .disabled(model.isRerankerWorking)
         }
         .scrollContentBackground(.hidden)
-        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .studyPaperCanvas()
+        .tint(.elsepageInteractive)
         .navigationTitle("Reranker")
         .navigationBarTitleDisplayMode(.inline)
         .alert("操作失败", isPresented: Binding(
@@ -334,6 +350,7 @@ struct DiagnosticsView: View {
                 } footer: {
                     Text("记录每次 Agent 回应使用的上下文与耗时，仅存本机摘要，不保存原文。")
                 }
+                .listRowBackground(ElsepageColor.surface)
 
                 Section {
                     ForEach(model.recentTraces, id: \.id) { trace in
@@ -341,7 +358,7 @@ struct DiagnosticsView: View {
                             HStack {
                                 Text(Self.timeText(trace.createdAt))
                                     .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(ElsepageColor.textSecondary)
                                 Spacer()
                                 if trace.usedFallback {
                                     Text(Self.fallbackText(trace))
@@ -350,17 +367,17 @@ struct DiagnosticsView: View {
                                 } else {
                                     Text("正常")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(ElsepageColor.textSecondary)
                                 }
                             }
                             if trace.usedFallback {
                                 Text(Self.fallbackDetailText(trace))
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(ElsepageColor.textSecondary)
                             }
                             Text(Self.metricsText(trace))
                                 .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(ElsepageColor.textTertiary)
                         }
                         .padding(.vertical, 2)
                     }
@@ -369,12 +386,15 @@ struct DiagnosticsView: View {
                 } footer: {
                     Text("回退原因里 invalidStructuredOutput 表示模型返回的计划无法解析，modelFailure 表示模型请求本身失败（细因为具体错误）。")
                 }
+                .listRowBackground(ElsepageColor.surface)
             } else {
                 Section { Text("暂无诊断数据") }
+                .listRowBackground(ElsepageColor.surface)
             }
         }
         .scrollContentBackground(.hidden)
-        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .studyPaperCanvas()
+        .tint(.elsepageInteractive)
         .navigationTitle("路由诊断")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.reload() }
@@ -452,6 +472,7 @@ struct DataSettingsView: View {
             } footer: {
                 Text("导出包含你的书籍、阅读位置、高亮、笔记、反思、长期记忆、「AI 眼中的我」与已保存录音，不含 Provider 配置或 API Key。")
             }
+            .listRowBackground(ElsepageColor.surface)
 
             Section {
                 LabeledContent("已保存录音", value: "\(model.audioStorageSummary.fileCount) 段")
@@ -465,20 +486,23 @@ struct DataSettingsView: View {
             } footer: {
                 Text("清理录音只删除音频文件，所有 Reflection 文字、会话和记忆都会保留。")
             }
+            .listRowBackground(ElsepageColor.surface)
 
             Section {
                 NavigationLink {
                     AdvancedDataCleanupView(model: model)
                 } label: {
                     Text("高级数据清理")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(ElsepageColor.textSecondary)
                 }
             } footer: {
                 Text("包含不可撤销的批量清除与重置操作。")
             }
+            .listRowBackground(ElsepageColor.surface)
         }
         .scrollContentBackground(.hidden)
-        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .studyPaperCanvas()
+        .tint(.elsepageInteractive)
         .task { model.refreshAudioStorage() }
         .navigationTitle("数据与隐私")
         .navigationBarTitleDisplayMode(.inline)
@@ -524,11 +548,13 @@ private struct AdvancedDataCleanupView: View {
             } footer: {
                 Text("删除书籍会一并移除数据库记录、音频文件与沙盒文件（含索引），且不可撤销；Provider 配置和 Keychain 不受影响。")
             }
+            .listRowBackground(ElsepageColor.surface)
 
             wipeSection
         }
         .scrollContentBackground(.hidden)
-        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .studyPaperCanvas()
+        .tint(.elsepageInteractive)
         .navigationTitle("高级数据清理")
         .navigationBarTitleDisplayMode(.inline)
         .alert("操作失败", isPresented: Binding(
@@ -574,7 +600,7 @@ private struct AdvancedDataCleanupView: View {
             } else {
                 Text("此操作会永久删除所有已形成和待确认的长期记忆，不会删除书籍、阅读记录、想法与问题。")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ElsepageColor.textSecondary)
                     .padding(.vertical, 2)
                 Button("确认清除全部记忆", role: .destructive) {
                     showsClearMemoriesAlert = true
@@ -586,6 +612,7 @@ private struct AdvancedDataCleanupView: View {
         } footer: {
             Text("清除后无法恢复；后续阅读仍可重新沉淀记忆。")
         }
+        .listRowBackground(ElsepageColor.surface)
     }
 
     /// Stage one of the destructive confirmation: the first tap only reveals
@@ -605,7 +632,7 @@ private struct AdvancedDataCleanupView: View {
                     ForEach(Self.wipeScope, id: \.self) { item in
                         Label(item, systemImage: "minus")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ElsepageColor.textSecondary)
                     }
                 }
                 .padding(.vertical, 2)
@@ -617,6 +644,7 @@ private struct AdvancedDataCleanupView: View {
         } footer: {
             Text("清除后应用回到首次启动状态：需要重新配置 Provider 并重新导入书籍。此操作不可撤销。")
         }
+        .listRowBackground(ElsepageColor.surface)
     }
 
     private static let wipeScope = [
@@ -650,6 +678,7 @@ private struct AdvancedRetrievalSettingsView: View {
                     row(title: "Reranker", status: model.rerankerStatusText, muted: model.rerankerStatusColorIsMuted, icon: "arrow.up.and.down")
                 }
             }
+            .listRowBackground(ElsepageColor.surface)
 
             if let ragManagement = model.ragManagement {
                 Section("索引管理") {
@@ -659,6 +688,7 @@ private struct AdvancedRetrievalSettingsView: View {
                         row(title: "每本书的检索进度", status: "索引状态与重新嵌入", muted: true, icon: "doc.text.magnifyingglass")
                     }
                 }
+                .listRowBackground(ElsepageColor.surface)
             }
 
             Section("诊断") {
@@ -673,9 +703,11 @@ private struct AdvancedRetrievalSettingsView: View {
                 }
                 #endif
             }
+            .listRowBackground(ElsepageColor.surface)
         }
         .scrollContentBackground(.hidden)
-        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .studyPaperCanvas()
+        .tint(.elsepageInteractive)
         .navigationTitle("高级与检索")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -690,7 +722,7 @@ private struct AdvancedRetrievalSettingsView: View {
                 Text(title)
                 Text(status)
                     .font(.caption)
-                    .foregroundStyle(muted ? Color.secondary : Color.elsepageSuccess)
+                    .foregroundStyle(muted ? ElsepageColor.textSecondary : ElsepageColor.success)
             }
         }
         .accessibilityElement(children: .combine)

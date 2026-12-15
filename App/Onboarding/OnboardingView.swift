@@ -39,7 +39,8 @@ struct OnboardingView: View {
             actions
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ElsepageColor.canvas.ignoresSafeArea())
+        .studyPaperCanvas()
+        .tint(.elsepageInteractive)
         .animation(ElsepageMotion.interactive(reduceMotion: reduceMotion), value: model.step)
         .fileImporter(
             isPresented: $showsFileImporter,
@@ -78,7 +79,7 @@ struct OnboardingView: View {
         HStack(spacing: ElsepageSpacing.sm) {
             ForEach(OnboardingStep.allCases, id: \.rawValue) { step in
                 Capsule()
-                    .fill(step == model.step ? Color.elsepageInteractive : Color.secondary.opacity(0.25))
+                    .fill(step == model.step ? Color.elsepageInteractive : ElsepageColor.border)
                     .frame(width: step == model.step ? 22 : 7, height: 7)
             }
         }
@@ -127,16 +128,21 @@ struct OnboardingView: View {
                         width: 148
                     )
                     Text(book.title)
-                        .font(ElsepageFont.cjkCardLead)
+                        .font(ElsepageFont.studyBookTitle)
+                        .tracking(0.2)
+                        .lineSpacing(4)
                         .foregroundStyle(ElsepageColor.textPrimary)
                         .multilineTextAlignment(.center)
                     if let author = book.author, !author.isEmpty {
                         Text(author)
-                            .font(.caption)
+                            .font(ElsepageFont.studyMeta)
                             .foregroundStyle(ElsepageColor.textTertiary)
                     }
                 }
                 .frame(maxWidth: .infinity)
+                .padding(.vertical, 20)
+                .padding(.horizontal, 16)
+                .elsepageCardSurface(radius: 14)
                 .padding(.top, 16)
             } else {
                 EmptyView()
@@ -153,7 +159,7 @@ struct OnboardingView: View {
             if model.isImporting {
                 HStack(spacing: ElsepageSpacing.sm) {
                     ProgressView()
-                    Text("正在导入…").font(.subheadline).foregroundStyle(.secondary)
+                    Text("正在导入…").font(.subheadline).foregroundStyle(ElsepageColor.textSecondary)
                 }
             }
             if let title = model.flow.importedBookTitle {
@@ -198,7 +204,7 @@ struct OnboardingView: View {
 
             Text("没有密钥也可以先跳过，纯本地阅读一样完整；之后随时能在设置中配置。")
                 .font(.footnote)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(ElsepageColor.textTertiary)
         }
         .padding(ElsepageSpacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -210,7 +216,7 @@ struct OnboardingView: View {
             Label(status, systemImage: "checkmark.circle.fill").foregroundStyle(Color.elsepageSuccess)
         } else if let status = provider.statusMessage, !provider.isWorking {
             // e.g. 「配置已保存在本机」— saved, but the test has not passed yet.
-            Label(status, systemImage: "tray.and.arrow.down").foregroundStyle(.secondary)
+            Label(status, systemImage: "tray.and.arrow.down").foregroundStyle(ElsepageColor.textSecondary)
         } else if let error = provider.errorMessage {
             Label(error, systemImage: "exclamationmark.circle").foregroundStyle(Color.elsepageDanger)
         }
@@ -224,7 +230,7 @@ struct OnboardingView: View {
             Button(skipTitle, action: skipAction)
                 .buttonStyle(.plain)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ElsepageColor.textSecondary)
                 .frame(minHeight: ElsepageSpacing.touchTarget)
                 .contentShape(Rectangle())
         }
@@ -239,6 +245,7 @@ struct OnboardingView: View {
         } label: {
             HStack(spacing: ElsepageSpacing.sm) {
                 Text(primaryTitle)
+                    .font(ElsepageFont.studyControl)
                 if primaryInProgress { ProgressView() }
             }
             .frame(maxWidth: .infinity)
@@ -322,12 +329,15 @@ struct OnboardingView: View {
     private func stepHeading(title: String, caption: String) -> some View {
         VStack(alignment: .leading, spacing: ElsepageSpacing.lg) {
             Text(title)
-                .font(ElsepageFont.cjkPageTitle)
+                .font(ElsepageFont.studyPageTitle)
+                .tracking(0.8)
                 .lineSpacing(4)
+                .foregroundStyle(ElsepageColor.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Text(caption)
-                .font(.body)
-                .foregroundStyle(.secondary)
+                .font(ElsepageFont.studyAssistantBody)
+                .lineSpacing(7)
+                .foregroundStyle(ElsepageColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
