@@ -613,13 +613,15 @@ enum BookSpine3DAssets {
                 cg.fill(CGRect(x: 4.5, y: size.height - 12, width: size.width - 9, height: 0.6))
             }
 
-            // 3. Real photographed woven linen bookcloth texture multiplied into every spine
+            // 3. Real photographed woven linen bookcloth texture multiplied into every spine.
+            //    CRITICAL: Must use `draw(in:blendMode:alpha:)` — plain `UIImage.draw(in:)`
+            //    resets CGContext to `.normal` / `alpha = 1.0` and wipes out the entire spine!
             if let linen = BookcasePBRTextures.linenGrainImage() {
-                cg.saveGState()
-                cg.setBlendMode(.multiply)
-                cg.setAlpha(palette.isLightSurface ? 0.68 : 0.60)
-                linen.draw(in: CGRect(x: 0, y: 0, width: max(size.width, 72), height: max(size.height, 220)))
-                cg.restoreGState()
+                linen.draw(
+                    in: CGRect(x: 0, y: 0, width: max(size.width, 72), height: max(size.height, 220)),
+                    blendMode: .multiply,
+                    alpha: palette.isLightSurface ? 0.72 : 0.65
+                )
             } else {
                 cg.saveGState()
                 cg.setAlpha(0.28)

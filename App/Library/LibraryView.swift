@@ -210,6 +210,11 @@ struct LibraryView: View {
                 } else {
                     Bookcase3DSceneView(
                         model: model,
+                        layoutSnapshot: model.bookcaseLayout,
+                        coverColorsSnapshot: model.coverColorPresets,
+                        appearancesSnapshot: model.spineAppearances,
+                        progressSnapshot: model.readingProgress,
+                        highlightToken: model.highlightedBook?.token,
                         focusedBookID: focusedSelection?.book.id,
                         viewportSize: proxy.size,
                         onSelectBook: { book, frame in

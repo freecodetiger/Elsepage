@@ -14,6 +14,14 @@ struct Bookcase3DSceneView: UIViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Bindable var model: LibraryModel
+    /// Explicit observed snapshots passed from `LibraryView.body` so SwiftUI always
+    /// invokes `updateUIView` immediately whenever cover colors, custom spine styles,
+    /// layout rows, highlights, or reading progress change.
+    let layoutSnapshot: BookcaseLayout
+    let coverColorsSnapshot: [BookID: BookSpineColorPreset]
+    let appearancesSnapshot: [BookID: BookSpineAppearance]
+    let progressSnapshot: [BookID: Double]
+    let highlightToken: UUID?
     let focusedBookID: BookID?
     let viewportSize: CGSize
     let onSelectBook: (Book, CGRect) -> Void
