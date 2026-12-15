@@ -138,26 +138,28 @@ enum BookSpine3DAssets {
     // MARK: - 3D Draped Silk Ribbon Bookmark (100% Gravity-Obeying)
 
     static func makeDrapedSilkRibbonEntity(
+        bookWidth w: Float,
         bookHeight h: Float,
         plankFrontZ: Float,
         plankThickness: Float,
         dark: Bool
     ) -> ModelEntity? {
-        let zFront = bookDepthMeters / 2 + 0.0048
-        let zLip = plankFrontZ + 0.0032
-        let ribbonWidth: Float = 0.0046
+        let zFront = bookDepthMeters / 2 + 0.0044
+        let zLip = plankFrontZ + 0.0030
+        let ribbonWidth: Float = 0.0031
+        // Route along the right edge margin (completely clear of the centered vertical title,
+        // matching 北极星图 1 《悉达多》 where the silk ribbon emerges from the right page seam).
+        let rightEdgeX = max(0.011, w * 0.40)
 
-        // Smooth gravity-following path: emerges from top pages -> curves over crown ->
-        // glides softly down front of spine -> drapes over oak plank lip -> hangs down.
         let controlPoints: [SIMD3<Float>] = [
-            SIMD3(-0.0010, h - 0.0030, bookDepthMeters / 2 - 0.007),
-            SIMD3(-0.0005, h + 0.0022, zFront - 0.001),
-            SIMD3(0.0005,  h - 0.012,  zFront + 0.0012),
-            SIMD3(0.0016,  h * 0.52,   zFront + 0.0016),
-            SIMD3(0.0006,  0.014,      zFront + 0.0035),
-            SIMD3(0.0018,  0.0022,     zLip - 0.003),
-            SIMD3(0.0024,  -0.0035,    zLip + 0.0012),
-            SIMD3(0.0032,  -plankThickness - 0.022, zLip + 0.0018),
+            SIMD3(rightEdgeX - 0.0022, h - 0.0028, bookDepthMeters / 2 - 0.006),
+            SIMD3(rightEdgeX - 0.0008, h + 0.0018, zFront - 0.0015),
+            SIMD3(rightEdgeX,          h - 0.014,  zFront + 0.0006),
+            SIMD3(rightEdgeX + 0.0004, h * 0.50,   zFront + 0.0009),
+            SIMD3(rightEdgeX + 0.0006, 0.016,      zFront + 0.0022),
+            SIMD3(rightEdgeX + 0.0038, 0.0020,     zLip - 0.0028),
+            SIMD3(rightEdgeX + 0.0068, -0.0040,    zLip + 0.0012),
+            SIMD3(rightEdgeX + 0.0110, -plankThickness - 0.020, zLip + 0.0018),
         ]
 
         // Subdivide with smooth Catmull-Rom / linear interpolation
@@ -471,7 +473,8 @@ enum BookSpine3DAssets {
 
         let size = CGSize(width: max(28, widthPt), height: max(120, heightPt))
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 3
+        // Oversampled @5x baking keeps fine Chinese strokes razor-sharp on curved 3D meshes
+        format.scale = 5
         format.opaque = true
 
         let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
@@ -601,13 +604,14 @@ enum BookSpine3DAssets {
             let tokens = tokenizeVertical(display)
             guard !tokens.isEmpty else { return }
 
-            let fontSize: CGFloat = spineWidth >= 40 ? 13.5 : 12.2
-            let font = UIFont.systemFont(ofSize: fontSize, weight: .regular)
-            let compactFont = UIFont.systemFont(ofSize: max(9.5, fontSize - 2), weight: .regular)
+            let fontSize: CGFloat = spineWidth >= 40 ? 14.6 : 13.4
+            let opticalWeight = UIFont.Weight(rawValue: 0.08) // Slightly crisper than .regular under 3D PBR lighting
+            let font = UIFont.systemFont(ofSize: fontSize, weight: opticalWeight)
+            let compactFont = UIFont.systemFont(ofSize: max(10.0, fontSize - 2.2), weight: opticalWeight)
             let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: inkColor]
             let compactAttrs: [NSAttributedString.Key: Any] = [.font: compactFont, .foregroundColor: inkColor]
 
-            let step = fontSize + 2.2
+            let step = fontSize + 2.0
             let maxSlots = max(1, Int(floor(rect.height / step)))
             let clipped = tokens.count > maxSlots
             let count = clipped ? max(1, maxSlots - 1) : tokens.count

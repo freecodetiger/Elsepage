@@ -52,6 +52,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         private var cameraEntity = PerspectiveCamera()
         private var sunLightEntity = DirectionalLight()
         private var fillLightEntity = DirectionalLight()
+        private var lampSpotEntity = SpotLight()
 
         private var bookEntities: [BookID: Entity] = [:]
         private var bookBoundsLocal: [BookID: (width: Float, height: Float)] = [:]
@@ -110,8 +111,11 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         }
 
         private func setupScene(in arView: ARView) {
+            arView.contentScaleFactor = UIScreen.main.scale
             arView.renderOptions.insert(.disableMotionBlur)
             arView.renderOptions.insert(.disableAREnvironmentLighting)
+            arView.renderOptions.insert(.disableDepthOfField)
+            arView.renderOptions.insert(.disableGroundingShadows)
 
             cameraEntity.camera = PerspectiveCameraComponent(
                 near: 0.05,
@@ -122,16 +126,20 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             rootAnchor.addChild(cameraEntity)
             rootAnchor.addChild(bookcaseEntity)
 
-            // Main warm sunlight / study lamp casting genuine soft shadows into shelf cavities
+            // Main warm afternoon sunlight / study lamp casting crisp soft shadows into shelf cavities
             sunLightEntity.shadow = DirectionalLightComponent.Shadow(
-                shadowProjection: .automatic(maximumDistance: 2.8),
-                depthBias: 0.0018
+                shadowProjection: .automatic(maximumDistance: 2.6),
+                depthBias: 0.0014
             )
             rootAnchor.addChild(sunLightEntity)
 
             // Soft fill directional light (no shadow) keeping crevices velvety and readable
             fillLightEntity.shadow = nil
             rootAnchor.addChild(fillLightEntity)
+
+            // Warm directional study lamp / diagonal afternoon sunbeam pool
+            lampSpotEntity.shadow = nil
+            rootAnchor.addChild(lampSpotEntity)
 
             arView.scene.addAnchor(rootAnchor)
         }
@@ -226,32 +234,48 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         private func applyAtmosphere(in arView: ARView, dark: Bool) {
             arView.environment.background = .color(
                 dark
-                    ? UIColor(red: 0.10, green: 0.08, blue: 0.06, alpha: 1)
-                    : UIColor(red: 0.62, green: 0.50, blue: 0.37, alpha: 1)
+                    ? UIColor(red: 0.11, green: 0.08, blue: 0.06, alpha: 1)
+                    : UIColor(red: 0.72, green: 0.60, blue: 0.45, alpha: 1)
             )
 
             if dark {
-                // Evening Walnut Private Study: warm amber overhead lamp
-                sunLightEntity.light.color = UIColor(red: 1.0, green: 0.85, blue: 0.65, alpha: 1)
-                sunLightEntity.light.intensity = 1550
-                sunLightEntity.orientation = simd_quatf(angle: -.pi * 0.22, axis: [1, 0, 0])
-                    * simd_quatf(angle: -.pi * 0.14, axis: [0, 1, 0])
+                // Evening Walnut Private Study: luminous warm amber reading-lamp atmosphere
+                sunLightEntity.light.color = UIColor(red: 1.0, green: 0.85, blue: 0.64, alpha: 1)
+                sunLightEntity.light.intensity = 2800
+                sunLightEntity.orientation = simd_quatf(angle: -.pi * 0.17, axis: [1, 0, 0])
+                    * simd_quatf(angle: -.pi * 0.16, axis: [0, 1, 0])
 
-                fillLightEntity.light.color = UIColor(red: 0.94, green: 0.86, blue: 0.76, alpha: 1)
-                fillLightEntity.light.intensity = 340
-                fillLightEntity.orientation = simd_quatf(angle: .pi * 0.08, axis: [1, 0, 0])
-                    * simd_quatf(angle: .pi * 0.16, axis: [0, 1, 0])
-            } else {
-                // Afternoon Warm Oak Study: diagonal sunlit window beam from upper-left-front
-                sunLightEntity.light.color = UIColor(red: 1.0, green: 0.95, blue: 0.87, alpha: 1)
-                sunLightEntity.light.intensity = 2200
-                sunLightEntity.orientation = simd_quatf(angle: -.pi * 0.19, axis: [1, 0, 0])
-                    * simd_quatf(angle: .pi * 0.17, axis: [0, 1, 0])
-
-                fillLightEntity.light.color = UIColor(red: 0.98, green: 0.95, blue: 0.90, alpha: 1)
+                fillLightEntity.light.color = UIColor(red: 0.96, green: 0.88, blue: 0.78, alpha: 1)
                 fillLightEntity.light.intensity = 520
                 fillLightEntity.orientation = simd_quatf(angle: .pi * 0.06, axis: [1, 0, 0])
+                    * simd_quatf(angle: .pi * 0.18, axis: [0, 1, 0])
+
+                lampSpotEntity.light.color = UIColor(red: 1.0, green: 0.82, blue: 0.56, alpha: 1)
+                lampSpotEntity.light.intensity = 3800
+                lampSpotEntity.light.innerAngleInDegrees = 26
+                lampSpotEntity.light.outerAngleInDegrees = 62
+                lampSpotEntity.light.attenuationRadius = 2.6
+                lampSpotEntity.orientation = simd_quatf(angle: -.pi * 0.18, axis: [1, 0, 0])
+                    * simd_quatf(angle: -.pi * 0.12, axis: [0, 1, 0])
+            } else {
+                // Afternoon Warm Oak Study: sweeping sunlit window ray + airy bright bounce
+                sunLightEntity.light.color = UIColor(red: 1.0, green: 0.96, blue: 0.88, alpha: 1)
+                sunLightEntity.light.intensity = 4800
+                sunLightEntity.orientation = simd_quatf(angle: -.pi * 0.12, axis: [1, 0, 0])
+                    * simd_quatf(angle: .pi * 0.19, axis: [0, 1, 0])
+
+                fillLightEntity.light.color = UIColor(red: 0.99, green: 0.96, blue: 0.91, alpha: 1)
+                fillLightEntity.light.intensity = 980
+                fillLightEntity.orientation = simd_quatf(angle: .pi * 0.05, axis: [1, 0, 0])
                     * simd_quatf(angle: -.pi * 0.18, axis: [0, 1, 0])
+
+                lampSpotEntity.light.color = UIColor(red: 1.0, green: 0.94, blue: 0.83, alpha: 1)
+                lampSpotEntity.light.intensity = 3400
+                lampSpotEntity.light.innerAngleInDegrees = 30
+                lampSpotEntity.light.outerAngleInDegrees = 68
+                lampSpotEntity.light.attenuationRadius = 3.2
+                lampSpotEntity.orientation = simd_quatf(angle: -.pi * 0.14, axis: [1, 0, 0])
+                    * simd_quatf(angle: .pi * 0.22, axis: [0, 1, 0])
             }
 
             iblLoadTask?.cancel()
@@ -260,7 +284,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 if let env = await BookcasePBRTextures.studyIBL(dark: dark) {
                     guard !Task.isCancelled else { return }
                     arView.environment.lighting.resource = env
-                    arView.environment.lighting.intensityExponent = dark ? 0.55 : 0.95
+                    arView.environment.lighting.intensityExponent = dark ? 1.05 : 1.45
                 }
             }
         }
@@ -311,8 +335,12 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             let scrollMeters = Float(offsetY / max(1, ptsPerMeter))
             let camY = initialCameraY - scrollMeters
             cameraEntity.position.y = camY
-            // Keep directional sun shadow frustum centered around visible shelves
-            sunLightEntity.position = SIMD3(0, camY + 0.35, plankFrontZ + 0.9)
+            // Keep directional sun & warm study lamp cone tracking the visible shelves
+            sunLightEntity.position = SIMD3(-0.24, camY + 0.34, plankFrontZ + 0.85)
+            let isDark = lastAppliedDark ?? false
+            lampSpotEntity.position = isDark
+                ? SIMD3(0.20, camY + 0.42, plankFrontZ + 0.72)
+                : SIMD3(-0.32, camY + 0.30, plankFrontZ + 0.78)
         }
 
         // MARK: - 3D Bookcase Geometry Construction
@@ -336,7 +364,6 @@ struct Bookcase3DSceneView: UIViewRepresentable {
 
             // Always render at least 3 full wooden tiers so the screen is a complete study bookcase
             displayedTierCount = max(3, rows.count)
-            let cabinetHeight = topCrownHeight + Float(displayedTierCount) * tierStep + 0.14
             let backZ = plankFrontZ - cabinetDepth
 
             // 1. Top Cabinet Crown Rail
@@ -348,26 +375,29 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             crown.position = SIMD3(0, -topCrownHeight / 2, plankFrontZ - cabinetDepth / 2)
             bookcaseEntity.addChild(crown)
 
-            // 2. Left & Right Continuous Outer Wooden Side Stiles
-            let stileMesh = MeshResource.generateBox(
-                size: [sideStileWidth, cabinetHeight, cabinetDepth + 0.004],
-                cornerRadius: 0.001
+            // 2. Left & Right Per-Tier Vertical-Grain Side Stile Segments (zero UV stretching!)
+            let stileSegMesh = MeshResource.generateBox(
+                size: [sideStileWidth, tierStep + 0.001, cabinetDepth + 0.004],
+                cornerRadius: 0.0008
             )
-            let leftStile = ModelEntity(mesh: stileMesh, materials: [wood.sideWall])
-            leftStile.position = SIMD3(
-                -innerWidthMeters / 2 - sideStileWidth / 2,
-                -cabinetHeight / 2,
-                plankFrontZ - cabinetDepth / 2 + 0.002
+            let stileCapMesh = MeshResource.generateBox(
+                size: [sideStileWidth, topCrownHeight + 0.001, cabinetDepth + 0.004],
+                cornerRadius: 0.0008
             )
-            bookcaseEntity.addChild(leftStile)
+            for sideSign: Float in [-1, 1] {
+                let x = sideSign * (innerWidthMeters / 2 + sideStileWidth / 2)
+                let z = plankFrontZ - cabinetDepth / 2 + 0.002
+                let capStile = ModelEntity(mesh: stileCapMesh, materials: [wood.sideWall])
+                capStile.position = SIMD3(x, -topCrownHeight / 2, z)
+                bookcaseEntity.addChild(capStile)
 
-            let rightStile = ModelEntity(mesh: stileMesh, materials: [wood.sideWall])
-            rightStile.position = SIMD3(
-                innerWidthMeters / 2 + sideStileWidth / 2,
-                -cabinetHeight / 2,
-                plankFrontZ - cabinetDepth / 2 + 0.002
-            )
-            bookcaseEntity.addChild(rightStile)
+                for rowIdx in 0..<(displayedTierCount + 1) {
+                    let segY = -topCrownHeight - (Float(rowIdx) + 0.5) * tierStep
+                    let seg = ModelEntity(mesh: stileSegMesh, materials: [wood.sideWall])
+                    seg.position = SIMD3(x, segY, z)
+                    bookcaseEntity.addChild(seg)
+                }
+            }
 
             // 3. Per-tier Recessed Wood Cavity + Horizontal Shelf Plank + 0pt Tightly Packed 3D Books
             let backboardMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, height: compartmentHeight + 0.004)
@@ -424,9 +454,10 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                     bookEntities[book.id] = entity
                     bookBoundsLocal[book.id] = (w, h)
 
-                    // Last-read book: draped 3D silk ribbon bookmark flowing over oak plank lip!
+                    // Last-read book: draped 3D silk ribbon bookmark along the right edge margin (zero title overlap!)
                     if book.id == lastReadID,
                        let ribbon = BookSpine3DAssets.makeDrapedSilkRibbonEntity(
+                           bookWidth: w,
                            bookHeight: h,
                            plankFrontZ: plankFrontZ - bookCenterZ,
                            plankThickness: plankThickness,
