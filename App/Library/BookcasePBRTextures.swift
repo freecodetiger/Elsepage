@@ -5,12 +5,16 @@ import UIKit
 
 /// Procedural high-craft PBR material maps & warm 2700K study HDR IBL environments
 /// for the RealityKit 3D wooden bookcase.
-/// Calibrated to authentic open-pore matte aged cherry / deep reddish-brown mahogany
-/// (`#26120D` → `#4B241A` → `#6B3728`, zero plastic clearcoat, high matte roughness
-/// `0.76–0.91`), with unified vertical mahogany grain shared seamlessly across the
-/// side stiles and recessed backboard so there is zero material disconnect.
+///
+/// All wood surfaces (horizontal planks, vertical side stiles, and vertical recessed
+/// backboards) sample the EXACT SAME physical-millimeter mahogany grain field
+/// (`tileMeters = 0.24 m`) so grain width, pore sharpness, and color tone match 1:1
+/// across every corner and seam with zero UV stretching or blur.
 @MainActor
 enum BookcasePBRTextures {
+    /// Physical real-world size (in meters) covered by one `[0, 1]` seamless wood tile.
+    static let woodTileMeters: Float = 0.24
+
     struct WoodMaterialSet {
         let plank: PhysicallyBasedMaterial
         let backboard: PhysicallyBasedMaterial
@@ -44,17 +48,47 @@ enum BookcasePBRTextures {
         return env
     }
 
-    // MARK: - Unified Deep Reddish-Brown Matte Mahogany PBR Materials
+    // MARK: - Unified Physical-Scale Matte Mahogany PBR Materials
 
     static func woodMaterials(dark: Bool) -> WoodMaterialSet {
         if dark, let hit = darkWoodSet { return hit }
         if !dark, let hit = lightWoodSet { return hit }
 
-        // Identical aged mahogany timber color & grain scale in horizontal (planks) and vertical (stiles + backboard)
-        let (hAlbedoCG, hNormalCG, hRoughCG) = makeWoodMaps(width: 1024, height: 512, verticalGrain: false, dark: dark)
-        let (vAlbedoCG, vNormalCG, vRoughCG) = makeWoodMaps(width: 512, height: 1024, verticalGrain: true, dark: dark)
+        let tileM = Double(woodTileMeters) // 0.24 m × 0.24 m seamless square tile
+
+        // 1. Horizontal seamless mahogany tile (1024×1024 covering 0.24m × 0.24m) for planks & crown
+        let (hAlbedoCG, hNormalCG, hRoughCG) = makeMetricWoodMaps(
+            pixelWidth: 1024,
+            pixelHeight: 1024,
+            physicalWidthMeters: tileM,
+            physicalHeightMeters: tileM,
+            verticalGrain: false,
+            dark: dark
+        )
+
+        // 2. Vertical seamless mahogany tile (1024×1024 covering 0.24m × 0.24m) for left/right side stiles
+        let (vAlbedoCG, vNormalCG, vRoughCG) = makeMetricWoodMaps(
+            pixelWidth: 1024,
+            pixelHeight: 1024,
+            physicalWidthMeters: tileM,
+            physicalHeightMeters: tileM,
+            verticalGrain: true,
+            dark: dark
+        )
+
+        // 3. Dedicated Retina-crisp vertical backboard panel (1024×600 covering exact 0.366m × 0.214m)
+        //    sampled from the IDENTICAL millimeter mahogany grain field so backboard grain matches
+        //    left/right inner side walls 1:1 in sharpness, width, and color — while keeping clean non-tiled AO!
+        let (bAlbedoCG, bNormalCG, bRoughCG) = makeMetricWoodMaps(
+            pixelWidth: 1024,
+            pixelHeight: 600,
+            physicalWidthMeters: 0.366,
+            physicalHeightMeters: 0.214,
+            verticalGrain: true,
+            dark: dark
+        )
+
         let aoCG = makeShelfCavityAOMap(size: 256, dark: dark)
-        let floorAOCG = makeShelfFloorAOMap(size: 256, dark: dark)
 
         let hAlbedoTex = hAlbedoCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .color)) }
         let hNormalTex = hNormalCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .normal)) }
@@ -64,14 +98,17 @@ enum BookcasePBRTextures {
         let vNormalTex = vNormalCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .normal)) }
         let vRoughTex = vRoughCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .raw)) }
 
+        let bAlbedoTex = bAlbedoCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .color)) }
+        let bNormalTex = bNormalCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .normal)) }
+        let bRoughTex = bRoughCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .raw)) }
+
         let cavityAOTex = aoCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .raw)) }
-        let floorAOTex = floorAOCG.flatMap { try? TextureResource(image: $0, options: .init(semantic: .raw)) }
 
         let fallbackTint = dark
             ? UIColor(red: 0.20, green: 0.09, blue: 0.07, alpha: 1)
             : UIColor(red: 0.30, green: 0.14, blue: 0.10, alpha: 1)
 
-        // Horizontal shelf plank & crown: open-pore matte oil finish (ZERO clearcoat, low specular!)
+        // Horizontal shelf plank & crown (world-space UVs tile seamlessly at 0.24m/tile)
         var plank = PhysicallyBasedMaterial()
         if let hAlbedoTex {
             plank.baseColor = .init(tint: .white, texture: .init(hAlbedoTex))
@@ -84,29 +121,27 @@ enum BookcasePBRTextures {
         } else {
             plank.roughness = .init(floatLiteral: 0.82)
         }
-        if let floorAOTex { plank.ambientOcclusion = .init(texture: .init(floorAOTex)) }
         plank.metallic = .init(floatLiteral: 0.0)
         plank.specular = .init(floatLiteral: 0.18)
 
-        // Recessed backboard: EXACT SAME vertical mahogany wood & white tint as the side stiles
-        // (zero material disconnect — depth comes naturally from recessed geometry & soft cavity AO!)
+        // Recessed vertical backboard: exact 1:1 millimeter grain match with side walls + non-tiled cavity AO
         var backboard = PhysicallyBasedMaterial()
-        if let vAlbedoTex {
-            backboard.baseColor = .init(tint: .white, texture: .init(vAlbedoTex))
+        if let bAlbedoTex {
+            backboard.baseColor = .init(tint: .white, texture: .init(bAlbedoTex))
         } else {
             backboard.baseColor = .init(tint: fallbackTint)
         }
-        if let vNormalTex { backboard.normal = .init(texture: .init(vNormalTex)) }
-        if let vRoughTex {
-            backboard.roughness = .init(texture: .init(vRoughTex))
+        if let bNormalTex { backboard.normal = .init(texture: .init(bNormalTex)) }
+        if let bRoughTex {
+            backboard.roughness = .init(texture: .init(bRoughTex))
         } else {
-            backboard.roughness = .init(floatLiteral: 0.86)
+            backboard.roughness = .init(floatLiteral: 0.84)
         }
         if let cavityAOTex { backboard.ambientOcclusion = .init(texture: .init(cavityAOTex)) }
         backboard.metallic = .init(floatLiteral: 0.0)
-        backboard.specular = .init(floatLiteral: 0.15)
+        backboard.specular = .init(floatLiteral: 0.16)
 
-        // Upright continuous vertical mahogany side stiles: exact same timber & open-pore matte finish
+        // Continuous vertical side stiles (world-space UVs tile seamlessly at 0.24m/tile — zero squash/stretch!)
         var sideWall = PhysicallyBasedMaterial()
         if let vAlbedoTex {
             sideWall.baseColor = .init(tint: .white, texture: .init(vAlbedoTex))
@@ -163,7 +198,6 @@ enum BookcasePBRTextures {
     static func brassBookendMaterial() -> PhysicallyBasedMaterial {
         if let hit = cachedBrassMaterial { return hit }
         var mat = PhysicallyBasedMaterial()
-        // Aged brushed antique bronze-brass harmonizing with dark mahogany
         mat.baseColor = .init(tint: UIColor(red: 0.68, green: 0.54, blue: 0.30, alpha: 1))
         mat.metallic = .init(floatLiteral: 0.85)
         mat.roughness = .init(floatLiteral: 0.34)
@@ -174,7 +208,7 @@ enum BookcasePBRTextures {
     static func silkRibbonMaterial(dark: Bool) -> PhysicallyBasedMaterial {
         var mat = PhysicallyBasedMaterial()
         mat.baseColor = .init(tint: dark
-            ? UIColor(red: 0.24, green: 0.33, blue: 0.54, alpha: 1) // Deep indigo silk pops warmly against mahogany
+            ? UIColor(red: 0.24, green: 0.33, blue: 0.54, alpha: 1)
             : UIColor(red: 0.16, green: 0.25, blue: 0.48, alpha: 1)
         )
         if let clothNormal = clothNormalTexture() {
@@ -186,7 +220,7 @@ enum BookcasePBRTextures {
         return mat
     }
 
-    // MARK: - Procedural Noise & Aged Mahogany Bitmap Builders
+    // MARK: - Physical-Metric Mahogany Noise Field (100% Scale-Matched Across All Surfaces)
 
     @inline(__always)
     private static func hash2(_ ix: Int, _ iy: Int, _ seed: Int) -> Double {
@@ -196,7 +230,7 @@ enum BookcasePBRTextures {
         return Double(u) / 4294967295.0
     }
 
-    private static func valueNoise(_ x: Double, _ y: Double, periodX: Int, periodY: Int, seed: Int) -> Double {
+    private static func periodicNoise(_ x: Double, _ y: Double, periodX: Int, periodY: Int, seed: Int) -> Double {
         let xi = Int(floor(x))
         let yi = Int(floor(y))
         let fx = x - Double(xi)
@@ -216,69 +250,80 @@ enum BookcasePBRTextures {
         return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
     }
 
-    private static func seamlessFBM(_ u: Double, _ v: Double, freqX: Int, freqY: Int, seed: Int) -> Double {
-        let n1 = valueNoise(u * Double(freqX), v * Double(freqY), periodX: freqX, periodY: freqY, seed: seed)
-        let n2 = valueNoise(u * Double(freqX * 2), v * Double(freqY * 2), periodX: freqX * 2, periodY: freqY * 2, seed: seed + 17)
-        let n3 = valueNoise(u * Double(freqX * 4), v * Double(freqY * 4), periodX: freqX * 4, periodY: freqY * 4, seed: seed + 41)
+    private static func periodicFBM(_ u: Double, _ v: Double, freqX: Int, freqY: Int, seed: Int) -> Double {
+        let n1 = periodicNoise(u * Double(freqX), v * Double(freqY), periodX: freqX, periodY: freqY, seed: seed)
+        let n2 = periodicNoise(u * Double(freqX * 2), v * Double(freqY * 2), periodX: freqX * 2, periodY: freqY * 2, seed: seed + 17)
+        let n3 = periodicNoise(u * Double(freqX * 4), v * Double(freqY * 4), periodX: freqX * 4, periodY: freqY * 4, seed: seed + 41)
         return n1 * 0.54 + n2 * 0.30 + n3 * 0.16
     }
 
-    /// Generates seamless open-pore matte aged cherry / deep reddish-brown mahogany
-    /// (`#26120D` → `#4B241A` → `#6B3728` in Light; deeper smoked oxblood mahogany in Dark).
-    /// High roughness (`0.76–0.91`) eliminates all plastic sheen while preserving rich wood grain.
-    private static func makeWoodMaps(
-        width: Int,
-        height: Int,
+    /// Evaluates the exact same real-world millimeter mahogany grain height for ANY surface
+    /// (planks, side stiles, or backboard), periodic every `woodTileMeters` (`0.24 m`).
+    @inline(__always)
+    private static func sampleMahoganyHeight(alongMeters: Double, acrossMeters: Double) -> Double {
+        let tile = Double(woodTileMeters)
+        let ua = alongMeters / tile
+        let uc = acrossMeters / tile
+
+        // Flowing hardwood cathedral grain (~10 growth rings per 24 cm = ~2.4 cm ring band)
+        let warp = periodicFBM(ua, uc, freqX: 2, freqY: 6, seed: 11) * 1.9
+        let ringPhase = (uc * 10.0 + warp) * .pi * 2.0
+        let rings = 0.5 + 0.5 * sin(ringPhase)
+        let softRings = pow(rings, 0.82)
+
+        // Crisp high-frequency hardwood fibers & open mahogany pores (real millimeter scale!)
+        let fineFibers = periodicFBM(ua, uc, freqX: 6, freqY: 44, seed: 29)
+        let crispStrands = periodicNoise(ua * 14.0, uc * 140.0, periodX: 14, periodY: 140, seed: 53)
+        let openPores = periodicNoise(ua * 22.0, uc * 132.0, periodX: 22, periodY: 132, seed: 67)
+        let poreDip = openPores < 0.17 ? -0.32 * (0.17 - openPores) / 0.17 : 0.0
+        let boardTone = periodicFBM(ua, uc, freqX: 2, freqY: 4, seed: 91) * 0.14
+
+        return min(1.0, max(0.0, softRings * 0.38 + fineFibers * 0.34 + crispStrands * 0.22 + boardTone + poreDip))
+    }
+
+    /// Generates physical-metric Albedo + Normal + Roughness maps covering exact real-world
+    /// dimensions `(physicalWidthMeters × physicalHeightMeters)`.
+    private static func makeMetricWoodMaps(
+        pixelWidth: Int,
+        pixelHeight: Int,
+        physicalWidthMeters: Double,
+        physicalHeightMeters: Double,
         verticalGrain: Bool,
         dark: Bool
     ) -> (CGImage?, CGImage?, CGImage?) {
-        var heights = [Double](repeating: 0, count: width * height)
-        var albedoBytes = [UInt8](repeating: 255, count: width * height * 4)
-        var roughBytes = [UInt8](repeating: 255, count: width * height * 4)
+        var heights = [Double](repeating: 0, count: pixelWidth * pixelHeight)
+        var albedoBytes = [UInt8](repeating: 255, count: pixelWidth * pixelHeight * 4)
+        var roughBytes = [UInt8](repeating: 255, count: pixelWidth * pixelHeight * 4)
 
-        // Deep reddish-brown mahogany / aged cherry heartwood (matching reference photo)
         let darkR = dark ? 26.0 : 38.0
         let darkG = dark ? 11.0 : 17.0
         let darkB = dark ? 8.0  : 12.0
-        let lightR = dark ? 82.0 : 112.0
-        let lightG = dark ? 38.0 : 55.0
-        let lightB = dark ? 27.0 : 40.0
+        let lightR = dark ? 84.0 : 114.0
+        let lightG = dark ? 39.0 : 56.0
+        let lightB = dark ? 28.0 : 41.0
 
-        for y in 0..<height {
-            let vRaw = Double(y) / Double(height)
-            for x in 0..<width {
-                let uRaw = Double(x) / Double(width)
-                let along = verticalGrain ? vRaw : uRaw
-                let across = verticalGrain ? uRaw : vRaw
+        for y in 0..<pixelHeight {
+            let yM = (Double(y) / Double(pixelHeight)) * physicalHeightMeters
+            for x in 0..<pixelWidth {
+                let xM = (Double(x) / Double(pixelWidth)) * physicalWidthMeters
+                let alongM = verticalGrain ? yM : xM
+                let acrossM = verticalGrain ? xM : yM
 
-                // Organic flowing mahogany grain (subtle cathedral movement + fine open pores,
-                // avoiding harsh high-contrast digital stripes)
-                let warp = seamlessFBM(along, across, freqX: 2, freqY: 6, seed: 11) * 2.1
-                let ringPhase = (across * 12.0 + warp) * .pi * 2.0
-                let rings = 0.5 + 0.5 * sin(ringPhase)
-                let softRings = pow(rings, 0.85)
-
-                let fineFibers = seamlessFBM(along, across, freqX: 8, freqY: 64, seed: 29)
-                let microStrands = valueNoise(along * 18.0, across * 180.0, periodX: 18, periodY: 180, seed: 53)
-                let openPores = valueNoise(along * 28.0, across * 160.0, periodX: 28, periodY: 160, seed: 67)
-                let poreDip = openPores < 0.16 ? -0.28 * (0.16 - openPores) / 0.16 : 0.0
-                let boardTone = seamlessFBM(along, across, freqX: 2, freqY: 4, seed: 91) * 0.14
-
-                let h = min(1.0, max(0.0, softRings * 0.36 + fineFibers * 0.36 + microStrands * 0.20 + boardTone + poreDip))
-                heights[y * width + x] = h
+                let h = sampleMahoganyHeight(alongMeters: alongM, acrossMeters: acrossM)
+                heights[y * pixelWidth + x] = h
 
                 let r = darkR + (lightR - darkR) * h
                 let g = darkG + (lightG - darkG) * h
                 let b = darkB + (lightB - darkB) * h
 
-                let idx = (y * width + x) * 4
+                let idx = (y * pixelWidth + x) * 4
                 albedoBytes[idx] = UInt8(min(255, max(0, r)))
                 albedoBytes[idx + 1] = UInt8(min(255, max(0, g)))
                 albedoBytes[idx + 2] = UInt8(min(255, max(0, b)))
                 albedoBytes[idx + 3] = 255
 
-                // Open-pore matte oil/wax finish: velvety 0.76–0.92 roughness (ZERO plastic glare!)
-                let roughVal = min(0.94, max(0.76, 0.78 + (1.0 - h) * 0.12 - poreDip * 0.25))
+                // Open-pore matte oil finish (`0.76–0.92`, zero plastic sheen)
+                let roughVal = min(0.93, max(0.76, 0.78 + (1.0 - h) * 0.14))
                 let rv = UInt8(min(255, max(0, roughVal * 255.0)))
                 roughBytes[idx] = rv
                 roughBytes[idx + 1] = rv
@@ -287,19 +332,23 @@ enum BookcasePBRTextures {
             }
         }
 
-        // Tactile open-pore normal map
-        var normalBytes = [UInt8](repeating: 255, count: width * height * 4)
-        let bumpStrength = 2.0
-        for y in 0..<height {
-            let yUp = (y - 1 + height) % height
-            let yDn = (y + 1) % height
-            for x in 0..<width {
-                let xL = (x - 1 + width) % width
-                let xR = (x + 1) % width
-                let dx = (heights[y * width + xR] - heights[y * width + xL]) * bumpStrength
-                let dy = (heights[yDn * width + x] - heights[yUp * width + x]) * bumpStrength
+        // Physical-derivative normal map (consistent slope strength regardless of pixel aspect!)
+        var normalBytes = [UInt8](repeating: 255, count: pixelWidth * pixelHeight * 4)
+        let dxScale = 2.4 * (physicalWidthMeters / Double(pixelWidth)) * 4000.0
+        let dyScale = 2.4 * (physicalHeightMeters / Double(pixelHeight)) * 4000.0
+        let safeScaleX = max(1.2, min(3.2, 2.4 / max(0.5, dxScale / 2.4)))
+        let safeScaleY = max(1.2, min(3.2, 2.4 / max(0.5, dyScale / 2.4)))
+
+        for y in 0..<pixelHeight {
+            let yUp = max(0, y - 1)
+            let yDn = min(pixelHeight - 1, y + 1)
+            for x in 0..<pixelWidth {
+                let xL = max(0, x - 1)
+                let xR = min(pixelWidth - 1, x + 1)
+                let dx = (heights[y * pixelWidth + xR] - heights[y * pixelWidth + xL]) * safeScaleX
+                let dy = (heights[yDn * pixelWidth + x] - heights[yUp * pixelWidth + x]) * safeScaleY
                 let invLen = 1.0 / sqrt(dx * dx + dy * dy + 1.0)
-                let idx = (y * width + x) * 4
+                let idx = (y * pixelWidth + x) * 4
                 normalBytes[idx] = UInt8(min(255, max(0, (-dx * invLen * 0.5 + 0.5) * 255.0)))
                 normalBytes[idx + 1] = UInt8(min(255, max(0, (-dy * invLen * 0.5 + 0.5) * 255.0)))
                 normalBytes[idx + 2] = UInt8(min(255, max(0, (invLen * 0.5 + 0.5) * 255.0)))
@@ -308,13 +357,12 @@ enum BookcasePBRTextures {
         }
 
         return (
-            makeCGImage(bytes: albedoBytes, width: width, height: height),
-            makeCGImage(bytes: normalBytes, width: width, height: height),
-            makeCGImage(bytes: roughBytes, width: width, height: height)
+            makeCGImage(bytes: albedoBytes, width: pixelWidth, height: pixelHeight),
+            makeCGImage(bytes: normalBytes, width: pixelWidth, height: pixelHeight),
+            makeCGImage(bytes: roughBytes, width: pixelWidth, height: pixelHeight)
         )
     }
 
-    /// Natural recessed shelf-cavity AO: subtle top plank shadow + gentle corner falloff.
     private static func makeShelfCavityAOMap(size: Int, dark: Bool) -> CGImage? {
         var bytes = [UInt8](repeating: 255, count: size * size * 4)
         for y in 0..<size {
@@ -325,27 +373,9 @@ enum BookcasePBRTextures {
             for x in 0..<size {
                 let u = Double(x) / Double(size - 1)
                 let edgeDist = min(u, 1.0 - u)
-                let sideAO = 0.72 + 0.28 * pow(min(1.0, edgeDist / 0.12), 0.75)
+                let sideAO = 0.74 + 0.26 * pow(min(1.0, edgeDist / 0.12), 0.75)
                 let combined = topPenumbra * bottomShadow * sideAO
                 let c = UInt8(min(255, max(0, combined * 255.0)))
-                let idx = (y * size + x) * 4
-                bytes[idx] = c; bytes[idx + 1] = c; bytes[idx + 2] = c; bytes[idx + 3] = 255
-            }
-        }
-        return makeCGImage(bytes: bytes, width: size, height: size)
-    }
-
-    private static func makeShelfFloorAOMap(size: Int, dark: Bool) -> CGImage? {
-        var bytes = [UInt8](repeating: 255, count: size * size * 4)
-        for y in 0..<size {
-            let v = Double(y) / Double(size - 1)
-            let depthAO = 0.62 + 0.38 * pow(v, 0.65)
-            for x in 0..<size {
-                let u = Double(x) / Double(size - 1)
-                let edgeDist = min(u, 1.0 - u)
-                let sideAO = 0.82 + 0.18 * min(1.0, edgeDist / 0.08)
-                let val = depthAO * sideAO * (dark ? 0.92 : 1.0)
-                let c = UInt8(min(255, max(0, val * 255.0)))
                 let idx = (y * size + x) * 4
                 bytes[idx] = c; bytes[idx + 1] = c; bytes[idx + 2] = c; bytes[idx + 3] = 255
             }
@@ -363,11 +393,11 @@ enum BookcasePBRTextures {
                     let warp = sin(u * .pi * 2.0 * 52.0) * 0.5 + 0.5
                     let weft = sin(v * .pi * 2.0 * 52.0) * 0.5 + 0.5
                     let weave = ((x + y) % 4 < 2) ? warp : weft
-                    let organic = valueNoise(u * 28, v * 28, periodX: 28, periodY: 28, seed: 37)
+                    let organic = periodicNoise(u * 28, v * 28, periodX: 28, periodY: 28, seed: 37)
                     heights[y * size + x] = weave * 0.65 + organic * 0.35
                 } else {
-                    let grain = valueNoise(u * 56, v * 56, periodX: 56, periodY: 56, seed: 83)
-                    let fibers = valueNoise(u * 20, v * 40, periodX: 20, periodY: 40, seed: 19)
+                    let grain = periodicNoise(u * 56, v * 56, periodX: 56, periodY: 56, seed: 83)
+                    let fibers = periodicNoise(u * 20, v * 40, periodX: 20, periodY: 40, seed: 19)
                     heights[y * size + x] = grain * 0.65 + fibers * 0.35
                 }
             }
@@ -382,7 +412,7 @@ enum BookcasePBRTextures {
                 let xL = (x - 1 + size) % size
                 let xR = (x + 1) % size
                 let dx = (heights[y * size + xR] - heights[y * size + xL]) * strength
-                let dy = (heights[yDn * size + x] - heights[yUp * widthOrSize(size) + x]) * strength
+                let dy = (heights[yDn * size + x] - heights[yUp * size + x]) * strength
                 let inv = 1.0 / sqrt(dx * dx + dy * dy + 1.0)
                 let idx = (y * size + x) * 4
                 bytes[idx] = UInt8(min(255, max(0, (-dx * inv * 0.5 + 0.5) * 255.0)))
@@ -393,8 +423,6 @@ enum BookcasePBRTextures {
         }
         return makeCGImage(bytes: bytes, width: size, height: size)
     }
-
-    private static func widthOrSize(_ s: Int) -> Int { s }
 
     private static func makePageBlockAlbedo(size: Int) -> CGImage? {
         var bytes = [UInt8](repeating: 255, count: size * size * 4)
@@ -413,9 +441,6 @@ enum BookcasePBRTextures {
         return makeCGImage(bytes: bytes, width: size, height: size)
     }
 
-    /// Generates a calibrated 2700K–3000K warm private-study HDR equirectangular IBL.
-    /// Restrained radiance avoids washing dark mahogany into plastic grey while giving
-    /// archival paper spines and aged brass warm, atmospheric studio light.
     private static func makeStudyHDREquirectangularImage(width: Int, height: Int, dark: Bool) -> CGImage? {
         var floats = [Float](repeating: 1.0, count: width * height * 4)
 
@@ -433,7 +458,6 @@ enum BookcasePBRTextures {
                 var b: Float
 
                 if dark {
-                    // Moody evening study ambient
                     r = 0.14 + sky * 0.18 + bounce * 0.05
                     g = 0.09 + sky * 0.12 + bounce * 0.03
                     b = 0.06 + sky * 0.08 + bounce * 0.02
@@ -445,12 +469,10 @@ enum BookcasePBRTextures {
                     g += lamp * 2.1
                     b += lamp * 1.05
                 } else {
-                    // Warm 2700K–3000K architectural library ambient (Tsutaya-inspired)
                     r = 0.36 + sky * 0.34 + bounce * 0.14
                     g = 0.29 + sky * 0.28 + bounce * 0.10
                     b = 0.22 + sky * 0.21 + bounce * 0.07
 
-                    // Soft warm reading-room window / overhead diffuser (no harsh white glare)
                     let dA = azim + 0.55
                     let dE = elev - 0.38
                     let keyPatch = exp(-(dA * dA * 2.1 + dE * dE * 3.0))

@@ -366,47 +366,39 @@ struct Bookcase3DSceneView: UIViewRepresentable {
 
             // Always render at least 3 full wooden tiers so the screen is a complete study bookcase
             displayedTierCount = max(3, rows.count)
+            let totalStileHeight = topCrownHeight + Float(displayedTierCount) * tierStep + 0.16
             let backZ = plankFrontZ - cabinetDepth
+            let tileM = BookcasePBRTextures.woodTileMeters
 
-            // 1. Top Cabinet Crown Rail
-            let crownMesh = MeshResource.generateBox(
-                size: [totalCabinetWidth, topCrownHeight, cabinetDepth],
-                cornerRadius: 0.001
-            )
+            // 1. Top Cabinet Crown Rail (true metric UVs -> zero grain stretching!)
+            let crownSize = SIMD3<Float>(totalCabinetWidth, topCrownHeight, cabinetDepth)
+            let crownMesh = makeMetricUVBoxMesh(size: crownSize, tileMeters: tileM)
+                ?? MeshResource.generateBox(size: crownSize)
             let crown = ModelEntity(mesh: crownMesh, materials: [wood.plank])
             crown.position = SIMD3(0, -topCrownHeight / 2, plankFrontZ - cabinetDepth / 2)
             bookcaseEntity.addChild(crown)
 
-            // 2. Left & Right Seamless Vertical-Grain Mahogany Side Stiles (zero horizontal seam lines!)
-            let stileSegMesh = MeshResource.generateBox(
-                size: [sideStileWidth, tierStep + 0.0004, cabinetDepth + 0.004],
-                cornerRadius: 0
-            )
-            let stileCapMesh = MeshResource.generateBox(
-                size: [sideStileWidth, topCrownHeight + 0.0004, cabinetDepth + 0.004],
-                cornerRadius: 0
-            )
+            // 2. Left & Right Single Continuous Seamless Vertical-Grain Mahogany Side Stiles
+            //    World-space metric UVs guarantee identical millimeter grain density on the
+            //    16mm front edge, 192mm inner side walls, and recessed backboard!
+            let stileSize = SIMD3<Float>(sideStileWidth, totalStileHeight, cabinetDepth + 0.004)
+            let stileMesh = makeMetricUVBoxMesh(size: stileSize, tileMeters: tileM)
+                ?? MeshResource.generateBox(size: stileSize)
             for sideSign: Float in [-1, 1] {
-                let x = sideSign * (innerWidthMeters / 2 + sideStileWidth / 2)
-                let z = plankFrontZ - cabinetDepth / 2 + 0.002
-                let capStile = ModelEntity(mesh: stileCapMesh, materials: [wood.sideWall])
-                capStile.position = SIMD3(x, -topCrownHeight / 2, z)
-                bookcaseEntity.addChild(capStile)
-
-                for rowIdx in 0..<(displayedTierCount + 1) {
-                    let segY = -topCrownHeight - (Float(rowIdx) + 0.5) * tierStep
-                    let seg = ModelEntity(mesh: stileSegMesh, materials: [wood.sideWall])
-                    seg.position = SIMD3(x, segY, z)
-                    bookcaseEntity.addChild(seg)
-                }
+                let stile = ModelEntity(mesh: stileMesh, materials: [wood.sideWall])
+                stile.position = SIMD3(
+                    sideSign * (innerWidthMeters / 2 + sideStileWidth / 2),
+                    -totalStileHeight / 2,
+                    plankFrontZ - cabinetDepth / 2 + 0.002
+                )
+                bookcaseEntity.addChild(stile)
             }
 
             // 3. Per-tier Recessed Wood Cavity + Horizontal Shelf Plank + 0pt Tightly Packed 3D Books
             let backboardMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, height: compartmentHeight + 0.004)
-            let plankMesh = MeshResource.generateBox(
-                size: [innerWidthMeters + 0.004, plankThickness, cabinetDepth],
-                cornerRadius: 0.0014
-            )
+            let plankSize = SIMD3<Float>(innerWidthMeters + 0.004, plankThickness, cabinetDepth)
+            let plankMesh = makeMetricUVBoxMesh(size: plankSize, tileMeters: tileM)
+                ?? MeshResource.generateBox(size: plankSize)
             let bookCenterZ = plankFrontZ - bookInsetFromFrontLip - BookSpine3DAssets.bookDepthMeters / 2
 
             for rowIdx in 0..<displayedTierCount {
@@ -498,6 +490,79 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             let bottomPlankY = -topCrownHeight - Float(displayedTierCount) * tierStep
             skirt.position = SIMD3(0, bottomPlankY - skirtH / 2, backZ + 0.002)
             bookcaseEntity.addChild(skirt)
+        }
+
+        /// Builds a crisp 6-face box mesh whose UVs are mapped directly in physical SI meters
+        /// (`1 UV unit == tileMeters`), guaranteeing identical wood grain density on narrow
+        /// 16mm stiles, deep 192mm side walls, and wide 366mm horizontal planks.
+        private func makeMetricUVBoxMesh(size: SIMD3<Float>, tileMeters: Float) -> MeshResource? {
+            let hx = size.x * 0.5
+            let hy = size.y * 0.5
+            let hz = size.z * 0.5
+            let invTile = 1.0 / max(0.01, tileMeters)
+            let uX = size.x * invTile
+            let uY = size.y * invTile
+            let uZ = size.z * invTile
+
+            var positions: [SIMD3<Float>] = []
+            var normals: [SIMD3<Float>] = []
+            var uvs: [SIMD2<Float>] = []
+            var indices: [UInt32] = []
+
+            func addQuad(
+                _ p0: SIMD3<Float>, _ p1: SIMD3<Float>, _ p2: SIMD3<Float>, _ p3: SIMD3<Float>,
+                normal: SIMD3<Float>,
+                uvWidth: Float, uvHeight: Float
+            ) {
+                let base = UInt32(positions.count)
+                positions.append(contentsOf: [p0, p1, p2, p3])
+                normals.append(contentsOf: [normal, normal, normal, normal])
+                uvs.append(contentsOf: [
+                    SIMD2(0, 0),
+                    SIMD2(uvWidth, 0),
+                    SIMD2(uvWidth, uvHeight),
+                    SIMD2(0, uvHeight),
+                ])
+                indices.append(contentsOf: [base, base + 1, base + 2, base, base + 2, base + 3])
+            }
+
+            // +Z Front
+            addQuad(
+                SIMD3(-hx, -hy, hz), SIMD3(hx, -hy, hz), SIMD3(hx, hy, hz), SIMD3(-hx, hy, hz),
+                normal: SIMD3(0, 0, 1), uvWidth: uX, uvHeight: uY
+            )
+            // -Z Back
+            addQuad(
+                SIMD3(hx, -hy, -hz), SIMD3(-hx, -hy, -hz), SIMD3(-hx, hy, -hz), SIMD3(hx, hy, -hz),
+                normal: SIMD3(0, 0, -1), uvWidth: uX, uvHeight: uY
+            )
+            // +X Right (inner side of left stile)
+            addQuad(
+                SIMD3(hx, -hy, hz), SIMD3(hx, -hy, -hz), SIMD3(hx, hy, -hz), SIMD3(hx, hy, hz),
+                normal: SIMD3(1, 0, 0), uvWidth: uZ, uvHeight: uY
+            )
+            // -X Left (inner side of right stile)
+            addQuad(
+                SIMD3(-hx, -hy, -hz), SIMD3(-hx, -hy, hz), SIMD3(-hx, hy, hz), SIMD3(-hx, hy, -hz),
+                normal: SIMD3(-1, 0, 0), uvWidth: uZ, uvHeight: uY
+            )
+            // +Y Top (horizontal shelf floor — grain runs along X)
+            addQuad(
+                SIMD3(-hx, hy, hz), SIMD3(hx, hy, hz), SIMD3(hx, hy, -hz), SIMD3(-hx, hy, -hz),
+                normal: SIMD3(0, 1, 0), uvWidth: uX, uvHeight: uZ
+            )
+            // -Y Bottom (shelf underside — grain runs along X)
+            addQuad(
+                SIMD3(-hx, -hy, -hz), SIMD3(hx, -hy, -hz), SIMD3(hx, -hy, hz), SIMD3(-hx, -hy, hz),
+                normal: SIMD3(0, -1, 0), uvWidth: uX, uvHeight: uZ
+            )
+
+            var desc = MeshDescriptor(name: "metric-uv-box")
+            desc.positions = MeshBuffer(positions)
+            desc.normals = MeshBuffer(normals)
+            desc.textureCoordinates = MeshBuffer(uvs)
+            desc.primitives = .triangles(indices)
+            return try? MeshResource.generate(from: [desc])
         }
 
         private func makeHighlightArrowEntity(dark: Bool) -> ModelEntity {
