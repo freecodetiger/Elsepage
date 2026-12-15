@@ -168,4 +168,96 @@ struct BookcaseLayoutTests {
         let decoded = try JSONDecoder().decode(BookSpineAppearance.self, from: data)
         #expect(decoded == pocket)
     }
+
+    @Test("All 12 heritage spine swatches meet >= 7.0:1 WCAG AAA contrast across every binding style")
+    func allTwelveSwatchesMeetAAAContrastAndRestrictGoldInk() {
+        #expect(BookSpineColorPreset.allConcreteSwatches.count == 12)
+        let goldAllowed: Set<BookSpineColorPreset> = [.dustyBurgundy, .slateIndigo, .charcoalUmber, .sumiInkBlack]
+
+        for preset in BookSpineColorPreset.allConcreteSwatches {
+            let spec = BookSpineSwatchSpec.spec(for: preset)
+            #expect((spec.goldInk != nil) == goldAllowed.contains(preset))
+
+            for binding in BookSpineBindingStyle.allCases {
+                let ink = spec.resolvedInk(for: binding)
+                let ratio = spec.base.contrastRatio(against: ink)
+                #expect(ratio >= 7.0, "Swatch \(preset.rawValue) + binding \(binding.rawValue) contrast \(ratio) < 7.0")
+            }
+        }
+
+        // Warm ochre and dusty rose MUST use deep sumi ink (never pale yellow/gold ink).
+        #expect(BookSpineSwatchSpec.spec(for: .warmOchre).resolvedInk(for: .classicFrame) == BookSpineSwatchSpec.sumiInk)
+        #expect(BookSpineSwatchSpec.spec(for: .dustyRose).resolvedInk(for: .clothRaisedBands) == BookSpineSwatchSpec.sumiInk)
+    }
+
+    @Test("Cover color classifier prioritizes chromatic subjects and tames vivid hues into 12 swatches")
+    func coverColorClassifierMapsRealCoversAccurately() {
+        func solidPixels(r: UInt8, g: UInt8, b: UInt8, w: Int = 24, h: Int = 36) -> [UInt8] {
+            var out = [UInt8](repeating: 255, count: w * h * 4)
+            for i in 0..<(w * h) {
+                out[i * 4] = r
+                out[i * 4 + 1] = g
+                out[i * 4 + 2] = b
+                out[i * 4 + 3] = 255
+            }
+            return out
+        }
+
+        func whiteCoverWithAccent(accentR: UInt8, accentG: UInt8, accentB: UInt8, accentRows: Int = 6) -> [UInt8] {
+            let w = 24, h = 36
+            var out = solidPixels(r: 248, g: 247, b: 243, w: w, h: h)
+            // Paint a colored focal graphic block (~16% of cover area) in the center.
+            for y in 12..<(12 + accentRows) {
+                for x in 2..<(w - 2) {
+                    let i = (y * w + x) * 4
+                    out[i] = accentR
+                    out[i + 1] = accentG
+                    out[i + 2] = accentB
+                }
+            }
+            return out
+        }
+
+        // White background + vivid blue illustration -> slateIndigo (chromatic subject priority!)
+        #expect(BookSpineColorClassifier.classifyRGBA(pixels: whiteCoverWithAccent(accentR: 29, accentG: 95, accentB: 167), width: 24, height: 36) == .slateIndigo)
+        // White background + crimson title block -> dustyBurgundy
+        #expect(BookSpineColorClassifier.classifyRGBA(pixels: whiteCoverWithAccent(accentR: 201, accentG: 42, accentB: 42), width: 24, height: 36) == .dustyBurgundy)
+        // Harsh neon green -> tamed into mossSage
+        #expect(BookSpineColorClassifier.classifyRGBA(pixels: solidPixels(r: 0, g: 255, b: 85), width: 24, height: 36) == .mossSage)
+        // Vivid yellow/gold -> warmOchre
+        #expect(BookSpineColorClassifier.classifyRGBA(pixels: solidPixels(r: 242, g: 193, b: 46), width: 24, height: 36) == .warmOchre)
+        // Bright cyan/teal -> celadonTeal
+        #expect(BookSpineColorClassifier.classifyRGBA(pixels: solidPixels(r: 39, g: 163, b: 155), width: 24, height: 36) == .celadonTeal)
+        // Soft pastel pink -> dustyRose
+        #expect(BookSpineColorClassifier.classifyRGBA(pixels: solidPixels(r: 242, g: 184, b: 181), width: 24, height: 36) == .dustyRose)
+        // Vivid violet -> plumSlate
+        #expect(BookSpineColorClassifier.classifyRGBA(pixels: solidPixels(r: 109, g: 76, b: 159), width: 24, height: 36) == .plumSlate)
+        // Pure minimalist white cover -> warmIvory
+        #expect(BookSpineColorClassifier.classifyRGBA(pixels: solidPixels(r: 246, g: 244, b: 239), width: 24, height: 36) == .warmIvory)
+        // Pure black cover -> sumiInkBlack
+        #expect(BookSpineColorClassifier.classifyRGBA(pixels: solidPixels(r: 24, g: 25, b: 28), width: 24, height: 36) == .sumiInkBlack)
+
+        // Circular hue wraparound check: half 355° crimson + half 5° red MUST stay in red family, never cyan!
+        let w = 24, h = 36
+        var wrapPixels = [UInt8](repeating: 255, count: w * h * 4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                if x < w / 2 {
+                    wrapPixels[i] = 190; wrapPixels[i + 1] = 20; wrapPixels[i + 2] = 35 // ~355°
+                } else {
+                    wrapPixels[i] = 190; wrapPixels[i + 1] = 34; wrapPixels[i + 2] = 20 // ~5°
+                }
+            }
+        }
+        let wrapResult = BookSpineColorClassifier.classifyRGBA(pixels: wrapPixels, width: w, height: h)
+        #expect(wrapResult == .dustyBurgundy || wrapResult == .terracotta)
+    }
+
+    @Test("All 13 BookSpineColorPreset cases round-trip via JSON Codable")
+    func colorPresetCodableRoundTrip() throws {
+        let data = try JSONEncoder().encode(BookSpineColorPreset.allCases)
+        let decoded = try JSONDecoder().decode([BookSpineColorPreset].self, from: data)
+        #expect(decoded == BookSpineColorPreset.allCases)
+    }
 }

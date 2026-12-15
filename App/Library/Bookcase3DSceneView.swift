@@ -194,10 +194,10 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 row.compactMap { id -> String? in
                     guard let b = lookup[id] else { return nil }
                     let prog = Int(((model.progress(for: b) ?? 0) * 20).rounded())
-                    let hasCover = model.spineColor(for: b) != nil ? 1 : 0
+                    let autoColor = model.automaticColorPreset(for: b).rawValue
                     let app = model.appearance(for: id)
                     let appTag = "\(app.shape.rawValue)-\(app.binding.rawValue)-\(app.color.rawValue)-\(app.font.rawValue)"
-                    return "\(id.description)-\(b.title.hashValue)-\(prog)-\(hasCover)-\(appTag)"
+                    return "\(id.description)-\(b.title.hashValue)-\(prog)-\(autoColor)-\(appTag)"
                 }
             }
             let signature = BuildSignature(
@@ -512,7 +512,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                         appearance: appearance,
                         widthMeters: w,
                         heightMeters: h,
-                        sampledCoverColor: model.spineColor(for: book),
+                        automaticColorPreset: model.automaticColorPreset(for: book),
                         progress: model.progress(for: book) ?? 0,
                         dark: dark
                     )

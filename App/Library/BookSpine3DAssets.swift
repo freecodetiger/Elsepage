@@ -64,7 +64,7 @@ enum BookSpine3DAssets {
         appearance: BookSpineAppearance,
         widthMeters w: Float,
         heightMeters h: Float,
-        sampledCoverColor: UIColor?,
+        automaticColorPreset: BookSpineColorPreset,
         progress: Double,
         dark: Bool
     ) -> Entity {
@@ -75,7 +75,7 @@ enum BookSpine3DAssets {
             for: book,
             binding: resolvedBinding,
             colorPreset: appearance.color,
-            sampled: sampledCoverColor
+            automaticPreset: automaticColorPreset
         )
 
         let root = Entity()
@@ -161,7 +161,7 @@ enum BookSpine3DAssets {
     static func previewSpineImage(
         for book: Book,
         appearance: BookSpineAppearance,
-        sampledCoverColor: UIColor?,
+        automaticColorPreset: BookSpineColorPreset,
         progress: Double
     ) -> UIImage {
         let resolvedBinding = resolveBinding(for: book, custom: appearance.binding)
@@ -170,7 +170,7 @@ enum BookSpine3DAssets {
             for: book,
             binding: resolvedBinding,
             colorPreset: appearance.color,
-            sampled: sampledCoverColor
+            automaticPreset: automaticColorPreset
         )
         let wPt = CGFloat(BookSpineMetrics.width(for: book, appearance: appearance))
         let hPt = CGFloat(BookSpineMetrics.height(for: book, appearance: appearance))
@@ -186,19 +186,13 @@ enum BookSpine3DAssets {
         )
     }
 
-    /// Swatch preview color for the customization sheet's color circles.
+    /// Authoritative swatch preview color directly from `BookSpineSwatchSpec` (single source of truth).
     static func swatchColor(for preset: BookSpineColorPreset) -> UIColor {
-        switch preset {
-        case .automatic:    return UIColor(red: 0.72, green: 0.67, blue: 0.60, alpha: 1)
-        case .warmIvory:    return UIColor(red: 0.92, green: 0.89, blue: 0.83, alpha: 1)
-        case .rawLinen:     return UIColor(red: 0.84, green: 0.79, blue: 0.71, alpha: 1)
-        case .mossSage:     return UIColor(red: 0.42, green: 0.49, blue: 0.41, alpha: 1)
-        case .slateIndigo:  return UIColor(red: 0.21, green: 0.30, blue: 0.38, alpha: 1)
-        case .warmOchre:    return UIColor(red: 0.68, green: 0.50, blue: 0.30, alpha: 1)
-        case .terracotta:   return UIColor(red: 0.58, green: 0.31, blue: 0.24, alpha: 1)
-        case .dustyBurgundy:return UIColor(red: 0.44, green: 0.22, blue: 0.24, alpha: 1)
-        case .charcoalUmber:return UIColor(red: 0.27, green: 0.25, blue: 0.23, alpha: 1)
-        }
+        uiColor(BookSpineSwatchSpec.spec(for: preset).base)
+    }
+
+    private static func uiColor(_ rgb: BookSpineRGB, alpha: CGFloat = 1) -> UIColor {
+        UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: alpha)
     }
 
     /// Resolves a `UIFont` for any `BookSpineFontPreset` (used for both spine rendering and UI previews).
@@ -445,86 +439,65 @@ enum BookSpine3DAssets {
         let accent: UIColor
         let obiBackground: UIColor?
         let headband: UIColor
+        let isLightSurface: Bool
     }
 
-    /// Rich, harmonious heritage library palette (~30% airy light paper breathers +
-    /// ~70% muted sage, slate indigo, warm ochre, terracotta, burgundy, and charcoal umber),
-    /// honoring sampled EPUB cover hues and explicit user overrides.
+    /// Resolves every book into one of our 12 calibrated heritage swatches (honoring explicit
+    /// user overrides first, then real cover-derived color classification) with guaranteed
+    /// WCAG AAA (>= 7.2:1) title ink contrast across all bindings.
     private static func resolvePalette(
         for book: Book,
         binding: BookSpineBindingStyle,
         colorPreset: BookSpineColorPreset,
-        sampled: UIColor?
+        automaticPreset: BookSpineColorPreset
     ) -> SpinePalette {
         let seed0 = Int(book.id.rawValue.uuid.0)
         let seed6 = Int(book.id.rawValue.uuid.6)
 
-        let sumiInk = UIColor(red: 0.14, green: 0.13, blue: 0.12, alpha: 0.93)
-        let creamInk = UIColor(red: 0.94, green: 0.91, blue: 0.85, alpha: 0.94)
-        let goldInk = UIColor(red: 0.89, green: 0.81, blue: 0.63, alpha: 0.94)
+        let resolvedPreset: BookSpineColorPreset = {
+            if colorPreset != .automatic { return colorPreset }
+            if automaticPreset != .automatic { return automaticPreset }
+            return BookSpineColorClassifier.fallbackPreset(for: book.id)
+        }()
 
-        let heritageOrder: [BookSpineColorPreset] = [
-            .warmIvory,     // ~14%
-            .mossSage,      // ~14%
-            .slateIndigo,   // ~14%
-            .warmOchre,     // ~14%
-            .rawLinen,      // ~14%
-            .terracotta,    // ~14%
-            .charcoalUmber, // ~8%
-            .dustyBurgundy, // ~8%
+        let spec = BookSpineSwatchSpec.spec(for: resolvedPreset)
+        let baseColor = uiColor(spec.base)
+        let inkColor = uiColor(spec.resolvedInk(for: binding), alpha: 0.96)
+        let creamAccent = uiColor(BookSpineSwatchSpec.creamInk)
+        let goldAccent = uiColor(BookSpineSwatchSpec.antiqueGoldInk)
+
+        let deepBandAccents: [BookSpineColorPreset] = [
+            .terracotta, .slateIndigo, .dustyBurgundy, .mossSage, .celadonTeal, .charcoalUmber,
+        ]
+        let lightBandAccents: [BookSpineColorPreset] = [
+            .warmIvory, .rawLinen,
         ]
 
-        let baseColor: UIColor
-        if colorPreset != .automatic {
-            baseColor = swatchColor(for: colorPreset)
-        } else {
-            // 30% chance to use calm sampled EPUB cover hue if available & vibrant enough,
-            // otherwise cycle cleanly across the curated 8-tone heritage library palette!
-            if let sampled, seed6 % 3 == 0, let harmonized = harmonizeCoverColor(sampled) {
-                baseColor = harmonized
-            } else {
-                let picked = heritageOrder[seed0 % heritageOrder.count]
-                baseColor = swatchColor(for: picked)
-            }
-        }
-
-        let isDarkBase = relativeLuminance(baseColor) < 0.34
-        let accentPreset = heritageOrder[(seed0 + 3) % heritageOrder.count]
-        let accentColor = swatchColor(for: accentPreset)
         let contrastBandColor: UIColor = {
-            if isDarkBase {
-                return swatchColor(for: .warmIvory)
+            if spec.isLightSurface {
+                return swatchColor(for: deepBandAccents[(seed0 + seed6) % deepBandAccents.count])
             } else {
-                let darkAccents: [BookSpineColorPreset] = [.terracotta, .slateIndigo, .mossSage, .dustyBurgundy, .charcoalUmber]
-                return swatchColor(for: darkAccents[(seed0 + seed6) % darkAccents.count])
+                return swatchColor(for: lightBandAccents[(seed0 + seed6) % lightBandAccents.count])
             }
         }()
 
-        let ink: UIColor = {
-            if !isDarkBase { return sumiInk }
-            return (binding == .classicFrame || binding == .clothRaisedBands) ? goldInk : creamInk
+        // Frame & decorative hairlines stay crisp and harmonious with the resolved ink.
+        let decorativeAccent: UIColor = {
+            if spec.isLightSurface {
+                return binding == .classicFrame ? inkColor : contrastBandColor
+            } else {
+                return spec.goldInk != nil ? goldAccent : creamAccent
+            }
         }()
 
         return SpinePalette(
             base: baseColor,
-            board: darken(baseColor, by: 0.08),
-            ink: ink,
-            accent: isDarkBase ? goldInk : contrastBandColor,
+            board: darken(baseColor, by: spec.isLightSurface ? 0.08 : 0.05),
+            ink: inkColor,
+            accent: decorativeAccent,
             obiBackground: binding == .slimObi ? contrastBandColor : nil,
-            headband: isDarkBase ? creamInk : accentColor
-        )
-    }
-
-    private static func harmonizeCoverColor(_ color: UIColor) -> UIColor? {
-        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
-        guard color.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else { return nil }
-        // Skip near-white/washed covers so we don't duplicate ivory
-        guard s > 0.14 else { return nil }
-        return UIColor(
-            hue: h,
-            saturation: min(0.46, max(0.20, s * 0.78)),
-            brightness: min(0.56, max(0.24, b * 0.85)),
-            alpha: 1
+            headband: spec.isLightSurface ? contrastBandColor : creamAccent,
+            isLightSurface: spec.isLightSurface
         )
     }
 
@@ -532,12 +505,6 @@ enum BookSpine3DAssets {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
         guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return color }
         return UIColor(red: max(0, r - amount), green: max(0, g - amount), blue: max(0, b - amount), alpha: a)
-    }
-
-    private static func relativeLuminance(_ color: UIColor) -> Double {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
-        color.getRed(&r, green: &g, blue: &b, alpha: &a)
-        return PaletteRGB(red: Double(r), green: Double(g), blue: Double(b)).relativeLuminance
     }
 
     // MARK: - Spine Texture Baking & Adaptive Full-Title Typography
@@ -650,12 +617,12 @@ enum BookSpine3DAssets {
             if let linen = BookcasePBRTextures.linenGrainImage() {
                 cg.saveGState()
                 cg.setBlendMode(.multiply)
-                cg.setAlpha(0.76)
+                cg.setAlpha(palette.isLightSurface ? 0.68 : 0.60)
                 linen.draw(in: CGRect(x: 0, y: 0, width: max(size.width, 72), height: max(size.height, 220)))
                 cg.restoreGState()
             } else {
                 cg.saveGState()
-                cg.setAlpha(0.32)
+                cg.setAlpha(0.28)
                 BookPaperGrain.tile.drawAsPattern(in: rect)
                 cg.restoreGState()
             }
@@ -752,8 +719,17 @@ enum BookSpine3DAssets {
 
             let font = resolvedUIFont(preset: fontPreset, size: chosenSize, isCJK: true)
             let compactFont = resolvedUIFont(preset: fontPreset, size: max(8.5, chosenSize - 1.8), isCJK: true)
-            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: inkColor]
-            let compactAttrs: [NSAttributedString.Key: Any] = [.font: compactFont, .foregroundColor: inkColor]
+            // Delicate letterpress ink reinforcement for thin calligraphic strokes (WenKai & Songti)
+            // so vertical titles remain razor-sharp over 3D woven linen texture without blurring.
+            let usesLetterpressReinforce = (fontPreset == .wenkai || fontPreset == .songti || fontPreset == .automatic)
+            var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: inkColor]
+            var compactAttrs: [NSAttributedString.Key: Any] = [.font: compactFont, .foregroundColor: inkColor]
+            if usesLetterpressReinforce {
+                attrs[.strokeColor] = inkColor
+                attrs[.strokeWidth] = NSNumber(value: -1.3)
+                compactAttrs[.strokeColor] = inkColor
+                compactAttrs[.strokeWidth] = NSNumber(value: -1.1)
+            }
 
             let maxSlots = max(1, Int(floor(rect.height / step)))
             let clipped = tokens.count > maxSlots

@@ -704,10 +704,11 @@ private struct BookSpineCustomizeSheet: View {
     }
 
     private var liveSpineStage: some View {
+        let autoColor = model.automaticColorPreset(for: book)
         let preview = BookSpine3DAssets.previewSpineImage(
             for: book,
             appearance: draft,
-            sampledCoverColor: model.spineColor(for: book),
+            automaticColorPreset: autoColor,
             progress: model.progress(for: book) ?? 0
         )
         let widthPt = CGFloat(BookSpineMetrics.width(for: book, appearance: draft))
@@ -812,48 +813,85 @@ private struct BookSpineCustomizeSheet: View {
     }
 
     private var colorSelector: some View {
-        selectorSection(title: "书脊色调") {
-            ForEach(BookSpineColorPreset.allCases) { preset in
-                let isSelected = draft.color == preset
-                Button {
-                    var next = draft
-                    next.color = preset
-                    apply(next)
-                } label: {
-                    HStack(spacing: 7) {
-                        if preset == .automatic {
-                            Image(systemName: "sparkles")
-                                .font(.caption2)
-                                .foregroundStyle(isSelected ? ElsepageColor.onAccent : ElsepageColor.textSecondary)
-                        } else {
-                            Circle()
-                                .fill(Color(uiColor: BookSpine3DAssets.swatchColor(for: preset)))
-                                .frame(width: 14, height: 14)
-                                .overlay {
-                                    Circle()
-                                        .stroke(Color.black.opacity(0.18), lineWidth: 0.5)
-                                }
-                        }
-                        Text(preset.displayName)
-                            .font(.subheadline)
-                            .foregroundStyle(isSelected ? ElsepageColor.onAccent : ElsepageColor.textPrimary)
-                    }
-                    .padding(.horizontal, 13)
-                    .frame(minHeight: 38)
-                    .background(
-                        isSelected ? ElsepageColor.accent : ElsepageColor.surface,
-                        in: Capsule()
-                    )
-                    .overlay {
-                        Capsule()
-                            .stroke(
-                                isSelected ? Color.clear : ElsepageColor.border.opacity(0.8),
-                                lineWidth: ElsepageBorder.hairline
-                            )
+        let autoPreset = model.automaticColorPreset(for: book)
+        let isCoverDerived = model.hasCoverDerivedColor(for: book)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text("书脊色调")
+                    .font(.footnote)
+                    .foregroundStyle(ElsepageColor.textSecondary)
+                Spacer(minLength: 8)
+                if draft.color == .automatic {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Color(uiColor: BookSpine3DAssets.swatchColor(for: autoPreset)))
+                            .frame(width: 10, height: 10)
+                            .overlay {
+                                Circle().stroke(Color.black.opacity(0.18), lineWidth: 0.5)
+                            }
+                        Text("\(isCoverDerived ? "随封面" : "自动")：\(autoPreset.displayName)")
+                            .font(.caption)
+                            .foregroundStyle(ElsepageColor.textTertiary)
                     }
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 9) {
+                    ForEach(BookSpineColorPreset.allCases) { preset in
+                        let isSelected = draft.color == preset
+                        Button {
+                            var next = draft
+                            next.color = preset
+                            apply(next)
+                        } label: {
+                            HStack(spacing: 7) {
+                                if preset == .automatic {
+                                    Circle()
+                                        .fill(Color(uiColor: BookSpine3DAssets.swatchColor(for: autoPreset)))
+                                        .frame(width: 14, height: 14)
+                                        .overlay {
+                                            Circle()
+                                                .stroke(
+                                                    isSelected ? Color.white.opacity(0.45) : Color.black.opacity(0.18),
+                                                    lineWidth: 0.5
+                                                )
+                                        }
+                                } else {
+                                    Circle()
+                                        .fill(Color(uiColor: BookSpine3DAssets.swatchColor(for: preset)))
+                                        .frame(width: 14, height: 14)
+                                        .overlay {
+                                            Circle()
+                                                .stroke(
+                                                    isSelected ? Color.white.opacity(0.45) : Color.black.opacity(0.18),
+                                                    lineWidth: 0.5
+                                                )
+                                        }
+                                }
+                                Text(preset.displayName)
+                                    .font(.subheadline)
+                                    .foregroundStyle(isSelected ? ElsepageColor.onAccent : ElsepageColor.textPrimary)
+                            }
+                            .padding(.horizontal, 13)
+                            .frame(minHeight: 38)
+                            .background(
+                                isSelected ? ElsepageColor.accent : ElsepageColor.surface,
+                                in: Capsule()
+                            )
+                            .overlay {
+                                Capsule()
+                                    .stroke(
+                                        isSelected ? Color.clear : ElsepageColor.border.opacity(0.8),
+                                        lineWidth: ElsepageBorder.hairline
+                                    )
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 1)
             }
         }
     }

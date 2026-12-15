@@ -32,14 +32,17 @@ final class LibraryModel {
     private(set) var books: [Book] = []
     private(set) var bookcaseLayout: BookcaseLayout = BookcaseLayout()
     private(set) var spineAppearances: [BookID: BookSpineAppearance] = [:]
+    /// Cover-derived heritage color swatch per book (`@Observable` tracked & persisted
+    /// so the 3D bookcase displays each book's real cover-matched swatch on frame 1).
+    private(set) var coverColorPresets: [BookID: BookSpineColorPreset] = [:]
     private(set) var readingProgress: [BookID: Double] = [:]
     /// Card statistics (阅读时长 / 划线 / 想法), loaded once per reload in a
     /// single grouped query — never re-queried while search filters the library.
     private(set) var bookStats: [BookID: BookLibraryStats] = [:]
     private(set) var covers: [BookID: UIImage] = [:]
-    @ObservationIgnored private var spineColors: [BookID: UIColor] = [:]
     @ObservationIgnored private let layoutStore = BookcaseLayoutStore()
     @ObservationIgnored private let appearanceStore = BookSpineAppearanceStore()
+    @ObservationIgnored private let coverColorStore = BookCoverColorCacheStore()
     @ObservationIgnored private var lastKnownUsableRowWidth: Double = 342
     /// Current chapter title per book, resolved lazily from the persisted
     /// index. Presentation data like covers: absent until asked for.
@@ -91,6 +94,7 @@ final class LibraryModel {
             bookcaseLayout = saved
         }
         spineAppearances = appearanceStore.load()
+        coverColorPresets = coverColorStore.load()
     }
 
     func reload() async {
@@ -298,15 +302,32 @@ final class LibraryModel {
         covers[book.id]
     }
 
+    /// Returns the concrete heritage swatch automatically chosen for `book`
+    /// (classified from its real EPUB cover when available, or deterministic fallback).
+    func automaticColorPreset(for book: Book) -> BookSpineColorPreset {
+        coverColorPresets[book.id] ?? BookSpineColorClassifier.fallbackPreset(for: book.id)
+    }
+
+    /// True once `book`'s real EPUB cover artwork has been classified into a heritage swatch.
+    func hasCoverDerivedColor(for book: Book) -> Bool {
+        coverColorPresets[book.id] != nil
+    }
+
     func spineColor(for book: Book) -> UIColor? {
-        spineColors[book.id]
+        guard let preset = coverColorPresets[book.id] else { return nil }
+        let rgb = BookSpineSwatchSpec.spec(for: preset).base
+        return UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
     }
 
     func loadCover(for book: Book) async {
         guard covers[book.id] == nil else { return }
         do {
             if let cover = try await metadataReader.cover(at: files.url(for: book.id), fitting: .init(width: 480, height: 720)) {
-                spineColors[book.id] = Self.sampleSpineColor(from: cover)
+                if let classified = Self.classifyCoverColor(from: cover),
+                   coverColorPresets[book.id] != classified {
+                    coverColorPresets[book.id] = classified
+                    coverColorStore.save(coverColorPresets)
+                }
                 covers[book.id] = cover
             }
         } catch is CancellationError {
@@ -317,57 +338,29 @@ final class LibraryModel {
         }
     }
 
-    /// Sample a small sRGB thumbnail once per imported cover. Prefer ink colors
-    /// over pale paper, then limit brightness so the small spine title stays legible.
-    private static func sampleSpineColor(from cover: UIImage) -> UIColor? {
+    /// Samples a `24×36` sRGB thumbnail of the real EPUB cover and maps its dominant
+    /// visual subject color into our 12-swatch curated heritage palette.
+    private static func classifyCoverColor(from cover: UIImage) -> BookSpineColorPreset? {
         guard let image = cover.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        let side = 12
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let width = 24
+        let height = 36
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let didDraw = pixels.withUnsafeMutableBytes { bytes in
             guard let bitmap = CGContext(
                 data: bytes.baseAddress,
-                width: side,
-                height: side,
+                width: width,
+                height: height,
                 bitsPerComponent: 8,
-                bytesPerRow: side * 4,
+                bytesPerRow: width * 4,
                 space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
             ) else { return false }
             bitmap.interpolationQuality = .medium
-            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
         guard didDraw else { return nil }
-
-        var red: CGFloat = 0
-        var green: CGFloat = 0
-        var blue: CGFloat = 0
-        var total: CGFloat = 0
-        for index in stride(from: 0, to: pixels.count, by: 4) {
-            let alpha = CGFloat(pixels[index + 3])
-            guard alpha >= 32 else { continue }
-            let r = CGFloat(pixels[index]) / alpha
-            let g = CGFloat(pixels[index + 1]) / alpha
-            let b = CGFloat(pixels[index + 2]) / alpha
-            let chroma = max(r, g, b) - min(r, g, b)
-            let weight = alpha * (0.12 + 2 * chroma)
-            red += r * weight
-            green += g * weight
-            blue += b * weight
-            total += weight
-        }
-        guard total > 0 else { return nil }
-        let tint = UIColor(red: red / total, green: green / total, blue: blue / total, alpha: 1)
-        var hue: CGFloat = 0
-        var saturation: CGFloat = 0
-        var brightness: CGFloat = 0
-        guard tint.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil) else { return nil }
-        return UIColor(
-            hue: hue,
-            saturation: min(0.56, saturation),
-            brightness: min(0.43, max(0.23, brightness * 0.66)),
-            alpha: 1
-        )
+        return BookSpineColorClassifier.classifyRGBA(pixels: pixels, width: width, height: height)
     }
 
     /// The chapter the saved position sits in, read from the persisted index —
@@ -429,10 +422,12 @@ final class LibraryModel {
             if spineAppearances.removeValue(forKey: book.id) != nil {
                 appearanceStore.save(spineAppearances)
             }
+            if coverColorPresets.removeValue(forKey: book.id) != nil {
+                coverColorStore.save(coverColorPresets)
+            }
             readingProgress[book.id] = nil
             bookStats[book.id] = nil
             covers[book.id] = nil
-            spineColors[book.id] = nil
             chapterTitles[book.id] = nil
         } catch is CancellationError {
             return
