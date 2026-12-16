@@ -100,13 +100,33 @@ final class LibraryModel {
         coverColorPresets = coverColorStore.load()
     }
 
+    func reloadIfNeeded() async {
+        guard !hasLoaded else {
+            Perf.shared.event("library.reload.skip")
+            return
+        }
+        await reload()
+    }
+
     func reload() async {
+        let interval = Perf.shared.begin(.tabReloadLibrary)
+        Perf.shared.event("library.reload.begin")
+        defer {
+            Perf.shared.end(interval)
+            Perf.shared.event("library.reload.end")
+        }
         do {
-            books = try await booksRepository.allBooks()
-            try files.reconcilePendingDeletions(existingBookIDs: books.map(\.id))
-            let positions = try await readingRepository.positions(for: books.map(\.id))
-            readingProgress = positions.reduce(into: [:]) { result, entry in
+            let freshBooks = try await booksRepository.allBooks()
+            if books != freshBooks {
+                books = freshBooks
+            }
+            try files.reconcilePendingDeletions(existingBookIDs: freshBooks.map(\.id))
+            let positions = try await readingRepository.positions(for: freshBooks.map(\.id))
+            let freshProgress = positions.reduce(into: [BookID: Double]()) { result, entry in
                 result[entry.key] = entry.value.locator.totalProgression ?? 0
+            }
+            if readingProgress != freshProgress {
+                readingProgress = freshProgress
             }
         }
         catch { errorMessage = error.localizedDescription }
@@ -114,7 +134,8 @@ final class LibraryModel {
         // Card statistics are optional presentation data (like covers): a
         // failed stats load keeps the previous values instead of failing the
         // whole reload.
-        if let stats = try? await booksRepository.libraryStats(for: books.map(\.id)) {
+        if let stats = try? await booksRepository.libraryStats(for: books.map(\.id)),
+           bookStats != stats {
             bookStats = stats
         }
         reconcileBookcaseLayout(usableWidth: lastKnownUsableRowWidth)
@@ -323,8 +344,12 @@ final class LibraryModel {
         return UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
     }
 
+    private var loadingCoverIDs: Set<BookID> = []
+
     func loadCover(for book: Book) async {
-        guard covers[book.id] == nil else { return }
+        guard covers[book.id] == nil, !loadingCoverIDs.contains(book.id) else { return }
+        loadingCoverIDs.insert(book.id)
+        defer { loadingCoverIDs.remove(book.id) }
         do {
             if let cover = try await metadataReader.cover(at: files.url(for: book.id), fitting: .init(width: 480, height: 720)) {
                 if let classified = Self.classifyCoverColor(from: cover),

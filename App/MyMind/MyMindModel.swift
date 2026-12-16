@@ -37,6 +37,8 @@ final class MyMindModel {
     private(set) var thoughts: [Thought] = []
     private(set) var questions: [Question] = []
     private(set) var isLoading = false
+    private(set) var hasLoaded = false
+    private var needsRefresh = true
     var errorMessage: String?
 
     init(
@@ -72,23 +74,47 @@ final class MyMindModel {
     /// sections stay intentionally empty instead of offering a manager UI.
     var hasBrainItems: Bool { !thoughts.isEmpty || !questions.isEmpty }
 
+    func reloadIfNeeded() async {
+        guard !hasLoaded || needsRefresh else {
+            Perf.shared.event("mymind.reload.skip")
+            return
+        }
+        await reload()
+    }
+
+    func markNeedsRefresh() {
+        needsRefresh = true
+    }
+
     func reload() async {
         guard !isLoading else { return }
-        isLoading = true
-        defer { isLoading = false }
+        let showsInitialLoading = !hasLoaded
+        if showsInitialLoading { isLoading = true }
+        let interval = Perf.shared.begin(.tabReloadMyMind)
+        Perf.shared.event("mymind.reload.begin")
+        defer {
+            if showsInitialLoading { isLoading = false }
+            Perf.shared.end(interval)
+            Perf.shared.event("mymind.reload.end")
+        }
         do {
             let brainItems = try await brain.items()
-            memories = brainItems.compactMap { item in
+            let freshMemories = brainItems.compactMap { item in
                 if case .memory(let memory) = item { return memory } else { return nil }
             }.sorted { $0.updatedAt > $1.updatedAt }
-            thoughts = brainItems.compactMap { item in
+            let freshThoughts = brainItems.compactMap { item in
                 if case .thought(let thought) = item { return thought } else { return nil }
             }.sorted { $0.updatedAt > $1.updatedAt }
-            questions = brainItems.compactMap { item in
+            let freshQuestions = brainItems.compactMap { item in
                 if case .question(let question) = item { return question } else { return nil }
             }.sorted { $0.updatedAt > $1.updatedAt }
+            if memories != freshMemories { memories = freshMemories }
+            if thoughts != freshThoughts { thoughts = freshThoughts }
+            if questions != freshQuestions { questions = freshQuestions }
 
             errorMessage = nil
+            hasLoaded = true
+            needsRefresh = false
         } catch is CancellationError {
             return
         } catch {

@@ -148,13 +148,17 @@ final class DebugLoop {
         guard let url = URLComponents(string: target) else { return reply(400, ["error": "invalid_target"]) }
         let path = url.path
         if method == "GET", path == "/status" {
-            return reply(200, ["protocolVersion": 1, "authentication": "none-usb-loopback", "instrumentationVersion": 9,
+            return reply(200, ["protocolVersion": 1, "authentication": "none-usb-loopback", "instrumentationVersion": 10,
                                "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
                                "runID": runID, "busy": busy, "environment": "isolated-memory-grdb",
                                "actions": ["reflection.submit", "speech.transcribe"],
                                "scope": "reflection-save, speech-file-transcription, ui-screenshot; no gesture automation"])
         }
         if method == "GET", path == "/perf" { return reply(200, ["report": Perf.shared.report]) }
+        if method == "POST", path == "/perf/reset" {
+            Perf.shared.reset()
+            return reply(200, ["reset": true])
+        }
         if method == "GET", path == "/screenshot" {
             let raw = url.queryItems?.first(where: { $0.name == "scale" })?.value ?? "2"
             guard let requested = Int(raw), (1...3).contains(requested) else {

@@ -14,6 +14,7 @@ final class LibraryNextActionModel {
     private let library: LibraryModel
     private(set) var state: TodayProductState = .noCurrentBook
     private(set) var isLoading = false
+    private(set) var hasLoaded = false
     private let dismissals: ReflectionPromptDismissalStore
     /// Sessions skipped during this run. In-memory on purpose: a skip must not
     /// survive a relaunch, or "这次不写" becomes a permanent opt-out again.
@@ -24,10 +25,25 @@ final class LibraryNextActionModel {
         self.dismissals = dismissals
     }
 
+    func reloadIfNeeded() async {
+        guard !hasLoaded else {
+            Perf.shared.event("nextAction.reload.skip")
+            return
+        }
+        await reload()
+    }
+
     func reload() async {
         guard !isLoading else { return }
         isLoading = true
-        defer { isLoading = false }
+        let interval = Perf.shared.begin(.tabNextActionReload)
+        Perf.shared.event("nextAction.reload.begin")
+        defer {
+            isLoading = false
+            hasLoaded = true
+            Perf.shared.end(interval)
+            Perf.shared.event("nextAction.reload.end")
+        }
 
         guard let book = library.currentBook else {
             state = .noCurrentBook
@@ -37,13 +53,16 @@ final class LibraryNextActionModel {
         do {
             let reflections = try await library.reflectionRepository.reflections(for: book.id)
             let sessions = try await library.sessionRepository.sessions(for: book.id)
-            state = TodayProductStateResolver.resolve(
+            let resolved = TodayProductStateResolver.resolve(
                 currentBook: book,
                 sessions: sessions,
                 reflections: reflections,
                 dismissedSessionIDs: dismissals.dismissedSessionIDs()
                     .union(dismissedThisRun)
             )
+            if state != resolved {
+                state = resolved
+            }
         } catch is CancellationError {
             return
         } catch {

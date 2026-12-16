@@ -44,6 +44,9 @@ final class AppModel {
         DebugLoop.shared.start()
         #endif
         guard library == nil, startupError == nil else { return }
+        // Warm the baked paper tile once during launch so the first switch to a
+        // paper tab never pays for the grain render on the main thread.
+        _ = StudyPaperGrain.tile
         do {
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             let databaseDirectory = support.appendingPathComponent("Database", isDirectory: true)
@@ -246,6 +249,10 @@ final class AppModel {
             await library?.reload()
             await library?.resumeBookIndexing()
             await achievements.reload()
+            // Warm the other two tab caches in the background so the first tap
+            // on 想法 / 我的 is instant too. Queries run off the main actor.
+            Task { await self.thoughts?.reloadIfNeeded() }
+            Task { await self.myMind?.reloadIfNeeded() }
             await importPendingIfReady()
             #if DEBUG
             // UI-test/QA fixture: `-seed-library` fills an empty shelf with the

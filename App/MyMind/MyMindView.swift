@@ -125,7 +125,9 @@ struct MyMindView: View {
             // handing over to them) land as a quiet cross-fade.
             .animation(ElsepageMotion.moment(reduceMotion), value: model.memories.isEmpty)
             .navigationDestination(isPresented: $showsAchievements) { achievementsDestination }
-            .task { await model.reload() }
+            .task { await model.reloadIfNeeded() }
+            .onAppear { Perf.shared.event("tab.appear mymind") }
+            .onDisappear { Perf.shared.event("tab.disappear mymind") }
         }
         .sheet(isPresented: $showsSettings) {
             SettingsView(model: settings)

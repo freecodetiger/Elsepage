@@ -201,8 +201,14 @@ struct LibraryView: View {
                 if model.isImporting { importStatus }
             }
             .task {
-                await model.reload()
-                await nextActionModel.reload()
+                await model.reloadIfNeeded()
+                await nextActionModel.reloadIfNeeded()
+            }
+            .onAppear {
+                Perf.shared.event("tab.appear library")
+            }
+            .onDisappear {
+                Perf.shared.event("tab.disappear library")
             }
             .onChange(of: importRequest) { _, requested in
                 guard requested else { return }

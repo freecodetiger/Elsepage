@@ -47,7 +47,9 @@ struct ThoughtsView: View {
                 floatingControls
             }
             .toolbar(.hidden, for: .navigationBar)
-            .task { await model.reload() }
+            .task { await model.reloadIfNeeded() }
+            .onAppear { Perf.shared.event("tab.appear thoughts") }
+            .onDisappear { Perf.shared.event("tab.disappear thoughts") }
             .sheet(isPresented: $showsSettings) {
                 SettingsView(model: settings)
             }

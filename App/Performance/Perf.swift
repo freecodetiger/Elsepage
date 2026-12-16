@@ -36,6 +36,13 @@ final class Perf {
         case shelfFocusSync      // 聚焦切换期间 3D 书柜 sync
         case shelfFocusOpenFrame // 书架→聚焦展开动画单帧间隔（CADisplayLink）
         case shelfFocusDismissFrame // 聚焦→归架动画单帧间隔（CADisplayLink）
+        case tabSwitchToLibrary  // 切到书架后的帧间隔 burst
+        case tabSwitchToThoughts // 切到想法后的帧间隔 burst
+        case tabSwitchToMyMind   // 切到我的后的帧间隔 burst
+        case tabReloadLibrary    // 书架模型 reload 主线程耗时
+        case tabReloadThoughts   // 想法归档 reload 主线程耗时
+        case tabReloadMyMind     // 我的 brain reload 主线程耗时
+        case tabNextActionReload // 书架 NextAction reload 主线程耗时
     }
 
     struct Sample {
@@ -127,6 +134,14 @@ final class Perf {
     func noteFrameBurstSync() {
         guard isEnabled, activeFrameBurst != nil else { return }
         activeFrameBurst?.syncCount += 1
+    }
+
+    /// Starts one short frame-rate burst + main-queue delay probe for a tab tap.
+    func noteTabSwitch(from: String, to: String, frameKey: Key, duration: CFTimeInterval = 0.65) {
+        guard isEnabled else { return }
+        event("tab.switch from=\(from) to=\(to)")
+        startFrameBurst(label: "tab.\(to)", key: frameKey, duration: duration)
+        probeMainQueue()
     }
 
     @objc private func handleFrameBurstTick(_ link: CADisplayLink) {
@@ -316,6 +331,13 @@ final class Perf {
         case .shelfFocusSync: "shelfFocusSync"
         case .shelfFocusOpenFrame: "shelfFocusOpenFrame"
         case .shelfFocusDismissFrame: "shelfFocusDismissFrame"
+        case .tabSwitchToLibrary: "tabSwitchToLibrary"
+        case .tabSwitchToThoughts: "tabSwitchToThoughts"
+        case .tabSwitchToMyMind: "tabSwitchToMyMind"
+        case .tabReloadLibrary: "tabReloadLibrary"
+        case .tabReloadThoughts: "tabReloadThoughts"
+        case .tabReloadMyMind: "tabReloadMyMind"
+        case .tabNextActionReload: "tabNextActionReload"
         }
     }
 
@@ -426,6 +448,13 @@ extension Perf {
             .shelfFocusSync: "聚焦期间 3D 书柜 sync",
             .shelfFocusOpenFrame: "书架→聚焦展开帧间隔（ms）",
             .shelfFocusDismissFrame: "聚焦→归架帧间隔（ms）",
+            .tabSwitchToLibrary: "切到书架帧间隔（ms）",
+            .tabSwitchToThoughts: "切到想法帧间隔（ms）",
+            .tabSwitchToMyMind: "切到我的帧间隔（ms）",
+            .tabReloadLibrary: "书架 reload 耗时",
+            .tabReloadThoughts: "想法 reload 耗时",
+            .tabReloadMyMind: "我的 reload 耗时",
+            .tabNextActionReload: "书架 NextAction reload 耗时",
         ]
         return Key.allCases.compactMap { key in
             guard let sample = samples[key] else { return nil }

@@ -32,6 +32,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> Bookcase3DHostView {
+        Perf.shared.event("bookcase.makeUIView")
         let host = Bookcase3DHostView()
         context.coordinator.attach(to: host)
         return host
@@ -50,6 +51,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: Bookcase3DHostView, coordinator: Coordinator) {
+        Perf.shared.event("bookcase.dismantle")
         coordinator.teardown()
     }
 
@@ -151,6 +153,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         }
 
         func teardown() {
+            Perf.shared.event("bookcase.teardown")
             stopAutoScroll()
             highlightBobTask?.cancel()
             highlightClearTask?.cancel()
@@ -158,6 +161,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         }
 
         func attach(to host: Bookcase3DHostView) {
+            Perf.shared.event("bookcase.attach")
             self.host = host
             host.scrollView.delegate = self
 
@@ -185,6 +189,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         }
 
         private func setupScene(in arView: ARView) {
+            Perf.shared.event("bookcase.setupScene")
             arView.contentScaleFactor = UIScreen.main.scale
             arView.renderOptions.insert(.disableMotionBlur)
             arView.renderOptions.insert(.disableAREnvironmentLighting)
@@ -277,6 +282,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
 
             if signature != lastBuiltSignature {
                 lastBuiltSignature = signature
+                Perf.shared.event("bookcase.rebuild")
                 rebuildBookcaseGeometry(
                     model: model,
                     usablePt: usablePt,
@@ -1431,6 +1437,33 @@ final class Bookcase3DHostView: UIView {
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
         addSubview(scrollView)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            // The SwiftUI TabView removes non-selected tab controllers from the
+            // window but keeps this host alive. RealityKit's ARView keeps its
+            // render loop running while it stays in a superview, blocking the
+            // main thread every frame on the paper tabs. Detach it completely
+            // so the engine pauses; re-add the same ARView (scene intact) on
+            // return instead of rebuilding it.
+            if arView.superview != nil {
+                Perf.shared.event("bookcase.host.detachWindow")
+                arView.isHidden = true
+                arView.removeFromSuperview()
+                Perf.shared.event("bookcase.arview.detachSuperview")
+            }
+        } else {
+            Perf.shared.event("bookcase.host.attachWindow")
+            if arView.superview == nil {
+                insertSubview(arView, at: 0)
+                arView.frame = bounds
+                arView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                arView.isHidden = false
+                Perf.shared.event("bookcase.arview.attachSuperview")
+            }
+        }
     }
 
     @available(*, unavailable)

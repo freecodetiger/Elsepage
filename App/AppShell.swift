@@ -34,10 +34,6 @@ struct AppShell: View {
     /// Continuous `[0, 1]` depth-of-field focus progress from `LibraryView`, used
     /// to fade the bottom split bar out smoothly without changing `safeAreaInset`.
     @State private var shelfFocusProgress: CGFloat = 0
-    /// Brief brightness buffer veil between the dark bookcase and warm paper tabs.
-    @State private var tabVeilOpacity: Double = 0
-    @State private var tabVeilIsShelf = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TabView(selection: $selection) {
@@ -79,25 +75,18 @@ struct AppShell: View {
             .tag(AppTab.myMind)
         }
         .tint(.elsepageInteractive)
-        .overlay {
-            if tabVeilOpacity > 0 {
-                (tabVeilIsShelf ? Color(red: 0.16, green: 0.08, blue: 0.05) : ElsepageColor.canvas)
-                    .opacity(tabVeilOpacity)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-            }
-        }
         .onChange(of: selection) { old, new in
-            guard old != new, !reduceMotion else { return }
-            // Soft cross-fade brightness buffer (0.22s easeInOut): eases the
-            // jump between deep rosewood and warm cotton paper.
-            tabVeilIsShelf = old == .library
-            tabVeilOpacity = 0.55
-            DispatchQueue.main.async {
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    tabVeilOpacity = 0
-                }
-            }
+            guard old != new else { return }
+            Perf.shared.noteTabSwitch(
+                from: old.perfName,
+                to: new.perfName,
+                frameKey: new.frameKey
+            )
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .reflectionArchiveDidChange)) { _ in
+            thoughts.markNeedsRefresh()
+            myMind.markNeedsRefresh()
+            Task { await thoughts.reloadIfNeeded() }
         }
         // The system tab bar is a single capsule. The native split bar below
         // keeps a real UITabBar (system glass + selection lens) and puts the
@@ -238,8 +227,9 @@ private struct NativeSplitTabBar: UIViewRepresentable {
             guard AppTab.all.indices.contains(item.tag) else { return }
             let tab = AppTab.all[item.tag]
             guard tab != parent.selection else { return }
-            MainActor.assumeIsolated { Haptics.tabSwitched() }
+            Perf.shared.event("tab.tap \(tab.perfName)")
             parent.selection = tab
+            MainActor.assumeIsolated { Haptics.tabSwitched() }
         }
     }
 }
@@ -321,12 +311,13 @@ private final class ElsepageSplitBarHost: UIView {
         // shelf-only compose orb is hidden.
         tabBarLeading.constant = shows ? 0 : 32
         tabBarTrailing.constant = shows ? -64 : -32
+        Perf.shared.event("tabbar.setShowsCompose shows=\(shows)")
         let updateLayout = {
             self.layoutIfNeeded()
         }
         if window != nil, !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(
-                withDuration: 0.24,
+                withDuration: 0.18,
                 delay: 0,
                 usingSpringWithDamping: 0.92,
                 initialSpringVelocity: 0,
@@ -519,8 +510,9 @@ private struct ElsepageMaterialTabBar: View {
         let isSelected = selection == tab
         return Button {
             guard selection != tab else { return }
-            Haptics.tabSwitched()
+            Perf.shared.event("tab.tap \(tab.perfName)")
             selection = tab
+            Haptics.tabSwitched()
         } label: {
             Image(systemName: isSelected ? tab.selectedSymbol : tab.symbol)
                 .font(.system(size: 21, weight: .semibold))
@@ -602,6 +594,22 @@ private enum AppTab: Hashable {
         case .library: "books.vertical.fill"
         case .mind: "book.pages.fill"
         case .myMind: "tray.full.fill"
+        }
+    }
+
+    var perfName: String {
+        switch self {
+        case .library: "library"
+        case .mind: "thoughts"
+        case .myMind: "mymind"
+        }
+    }
+
+    var frameKey: Perf.Key {
+        switch self {
+        case .library: .tabSwitchToLibrary
+        case .mind: .tabSwitchToThoughts
+        case .myMind: .tabSwitchToMyMind
         }
     }
 }

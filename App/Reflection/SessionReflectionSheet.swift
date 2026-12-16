@@ -677,6 +677,7 @@ final class SessionReflectionModel: Identifiable {
                 recordAgentDiscussion: recordAgentDiscussion
             )
             state = .saved
+            NotificationCenter.default.post(name: .reflectionArchiveDidChange, object: nil)
             // Reflection 完成 (PRD §10.4): the output is durable, celebrate quietly.
             Haptics.reflectionSaved()
             // The submission opens the Agent conversation: one user-initiated
@@ -952,6 +953,7 @@ final class ReflectionConversationModel: Identifiable {
                 }
                 audioStore.discardSaved(fileName: deletingAudioFileName)
                 try await reloadMessages()
+                NotificationCenter.default.post(name: .reflectionArchiveDidChange, object: nil)
                 agentNotice = nil
                 contextDisclosure = nil
                 return false
@@ -964,6 +966,7 @@ final class ReflectionConversationModel: Identifiable {
                 messages = []
                 responseProvenance = [:]
                 isDeleted = true
+                NotificationCenter.default.post(name: .reflectionArchiveDidChange, object: nil)
                 return true
             }
         } catch {
@@ -1031,6 +1034,7 @@ final class ReflectionConversationModel: Identifiable {
         }
         do {
             try await reloadMessages()
+            NotificationCenter.default.post(name: .reflectionArchiveDidChange, object: nil)
         } catch {
             errorMessage = error.localizedDescription
         }

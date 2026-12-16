@@ -10,6 +10,12 @@ import ReadingSessionCore
 import ReflectionCore
 import RetrievalCore
 
+extension Notification.Name {
+    /// Posted after a reflection, conversation message, or deletion changes the
+    /// archive (not for background reloads).
+    static let reflectionArchiveDidChange = Notification.Name("elsepage.reflectionArchiveDidChange")
+}
+
 /// Presentation state for the local Reflection archive, the structured Journal,
 /// and explicit ReaderAgent replies. It does not know provider HTTP, credentials,
 /// or retrieval details.
@@ -33,6 +39,8 @@ final class ThoughtsModel {
     /// Latest stored trace per reflection, used for archive disclosure.
     private(set) var tracesByReflection: [ReflectionID: ContextPlanTrace] = [:]
     private var isBackfillingReplies = false
+    private(set) var hasLoaded = false
+    private var needsRefresh = true
     var errorMessage: String?
 
     init(
@@ -61,29 +69,63 @@ final class ThoughtsModel {
         self.recordAgentDiscussion = recordAgentDiscussion
     }
 
+    /// Forces a full archive reload (pull-to-refresh, data wipe, or explicit
+    /// invalidation). Only assigns changed snapshots so hidden/unchanged tabs
+    /// don't trigger whole-list SwiftUI rebuilds.
     func reload() async {
         guard !isLoading else { return }
-        isLoading = true
-        defer { isLoading = false }
+        let showsInitialLoading = !hasLoaded
+        if showsInitialLoading { isLoading = true }
+        let interval = Perf.shared.begin(.tabReloadThoughts)
+        Perf.shared.event("thoughts.reload.begin")
+        defer {
+            if showsInitialLoading { isLoading = false }
+            Perf.shared.end(interval)
+            Perf.shared.event("thoughts.reload.end")
+        }
         do {
-            entries = try await archive.recentEntries()
+            let freshEntries = try await archive.recentEntries()
+            if entries != freshEntries {
+                entries = freshEntries
+            }
             if let traceRepository {
                 var traces: [ReflectionID: ContextPlanTrace] = [:]
-                for entry in entries {
+                for entry in freshEntries {
                     if let trace = try? await traceRepository.latestTrace(for: entry.reflection.id.description) {
                         traces[entry.reflection.id] = trace
                     }
                 }
-                tracesByReflection = traces
+                if tracesByReflection != traces {
+                    tracesByReflection = traces
+                }
             }
-            journalEntries = try await journalService.recentEntries()
+            let freshJournal = try await journalService.recentEntries()
+            if journalEntries != freshJournal {
+                journalEntries = freshJournal
+            }
             errorMessage = nil
+            hasLoaded = true
+            needsRefresh = false
             scheduleMissingReplyBackfill()
         } catch is CancellationError {
             return
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func markNeedsRefresh() {
+        needsRefresh = true
+    }
+
+    /// First appearance loads once; later tab switches reuse the cached archive
+    /// unless a write notified `.reflectionArchiveDidChange`.
+    func reloadIfNeeded() async {
+        guard !hasLoaded || needsRefresh else {
+            Perf.shared.event("thoughts.reload.skip")
+            return
+        }
+        await reload()
     }
 
     private enum AutomaticReplyOutcome: Equatable {
