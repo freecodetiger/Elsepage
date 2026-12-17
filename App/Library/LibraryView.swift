@@ -140,11 +140,16 @@ struct LibraryView: View {
                     Task { await nextActionModel.reload() }
                 }
             }
-            .navigationDestination(item: $readerSelection) { book in
+            // A full-screen cover, not a NavigationStack push: pushing made the
+            // reader participate in the system interactive-pop gesture, so a
+            // horizontal page-turn swipe from the left edge dragged the whole
+            // reader away like a sheet. The zoom transition still runs from the
+            // matched focused cover.
+            .fullScreenCover(item: $readerSelection) { book in
                 ReaderScreen(
                     model: model.readerModel(for: book),
                     openingCover: model.cover(for: book),
-                    onOpenSettings: { showsSettings = true }
+                    settings: settings
                 ) {
                     Task {
                         await model.reload()
@@ -293,7 +298,12 @@ struct LibraryView: View {
                                 .elsepageFloatingGlass(Capsule())
                             }
                             .buttonStyle(.plain)
-                            .padding(.bottom, 14)
+                            // Clear the 64pt floating split tab bar drawn by
+                            // AppShell's bottom safeAreaInset plus the visual
+                            // top inset of its glass capsule; 78pt still kissed
+                            // the bar on-device, 102pt was too tight, 118pt
+                            // leaves a clear breathing gap above the tab bar.
+                            .padding(.bottom, 14 + 64 + 40)
                         }
                         .opacity(Double(max(0, 1 - focusProgress)))
                         .allowsHitTesting(focusProgress < 0.05)

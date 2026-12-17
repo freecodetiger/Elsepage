@@ -13,7 +13,9 @@ struct ReaderScreen: View {
     @State private var presentedSheet: ReaderSheet?
     @State private var reflectionPrompt: SessionReflectionModel?
     @State private var dismissAfterReflection = false
+    @State private var showsSettings = false
     let openingCover: UIImage?
+    let settings: SettingsRootModel?
     let onOpenSettings: (() -> Void)?
     let onReflectionSaved: () -> Void
 
@@ -21,12 +23,14 @@ struct ReaderScreen: View {
         model: ReaderModel,
         achievements: AchievementModel? = nil,
         openingCover: UIImage? = nil,
+        settings: SettingsRootModel? = nil,
         onOpenSettings: (() -> Void)? = nil,
         onReflectionSaved: @escaping () -> Void = {}
     ) {
         _model = State(initialValue: model)
         model.achievements = achievements
         self.openingCover = openingCover
+        self.settings = settings
         self.onOpenSettings = onOpenSettings
         self.onReflectionSaved = onReflectionSaved
     }
@@ -83,6 +87,7 @@ struct ReaderScreen: View {
         .animation(ElsepageMotion.moment(reduceMotion), value: model.isPrepared)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
+        .interactiveDismissDisabled(true)
         .statusBarHidden(model.isPrepared && !model.showsControls)
         .task {
             model.perfOpenBeganAt = CFAbsoluteTimeGetCurrent()
@@ -124,9 +129,15 @@ struct ReaderScreen: View {
                 ReaderHelpSheet(
                     model: presentation.model,
                     openCitation: { evidence in jumpToCitation(evidence) },
-                    onOpenSettings: onOpenSettings
+                    onOpenSettings: openSettingsAction
                 )
             )
+        }
+        .sheet(isPresented: $showsSettings) {
+            if let settings {
+                SettingsView(model: settings)
+                    .environment(\.colorScheme, readerColorScheme)
+            }
         }
         .sheet(item: $model.contextReflection) { reflection in
             readerSheetChrome(
@@ -229,11 +240,7 @@ struct ReaderScreen: View {
             }
             .padding(.horizontal, ElsepageSpacing.sm)
             .frame(minHeight: ReaderChromeMetrics.bottomBarHeight)
-            .background(themeBackground, in: Capsule())
-            .overlay {
-                Capsule()
-                    .stroke(ElsepageColor.separator.opacity(0.35), lineWidth: ElsepageBorder.hairline)
-            }
+            .elsepageFloatingGlass(Capsule())
             // Same inset as the root screens: a 12pt capsule next to a 16pt
             // page edge reads as misalignment, not as a floating layer.
             .padding(.horizontal, ElsepageSpacing.page)
@@ -303,11 +310,7 @@ struct ReaderScreen: View {
         }
         .padding(.horizontal, ElsepageSpacing.sm)
         .frame(height: ReaderChromeMetrics.topBarHeight)
-        .background(themeBackground, in: Capsule())
-        .overlay {
-            Capsule()
-                .stroke(ElsepageColor.separator.opacity(0.35), lineWidth: ElsepageBorder.hairline)
-        }
+        .elsepageFloatingGlass(Capsule())
         .padding(.horizontal, ElsepageSpacing.page)
         .padding(.top, ElsepageSpacing.xs)
     }
@@ -365,6 +368,13 @@ struct ReaderScreen: View {
                 .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var openSettingsAction: (() -> Void)? {
+        if settings != nil {
+            return { showsSettings = true }
+        }
+        return onOpenSettings
     }
 
     private func finishReading() {

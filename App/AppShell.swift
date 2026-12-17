@@ -115,6 +115,7 @@ struct AppShell: View {
             ReaderScreen(
                 model: library.readerModel(for: destination.book, locator: destination.locator),
                 achievements: achievements,
+                settings: settings,
                 onReflectionSaved: { selection = .library }
             )
         }
