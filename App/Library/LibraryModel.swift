@@ -327,6 +327,18 @@ final class LibraryModel {
         covers[book.id]
     }
 
+    /// Only the selected book requests a print texture. The thumbnail dictionary
+    /// stays small and the RealityKit cache owns the decoded GPU result.
+    func pickupArtwork(for book: Book) async -> UIImage? {
+        guard !Task.isCancelled, booksByID[book.id] != nil else { return nil }
+        let artwork = try? await metadataReader.cover(
+            at: files.url(for: book.id),
+            fitting: CGSize(width: 2048, height: 2048)
+        )
+        guard !Task.isCancelled, booksByID[book.id] != nil else { return nil }
+        return artwork
+    }
+
     /// Returns the concrete heritage swatch automatically chosen for `book`
     /// (classified from its real EPUB cover when available, or deterministic fallback).
     func automaticColorPreset(for book: Book) -> BookSpineColorPreset {

@@ -18,6 +18,8 @@ struct LibraryView: View {
     @State private var showsSettings = false
     @State private var showsSearch = false
     @State private var focusedSelection: FocusedBookSelection?
+    @State private var idlePickup = PickupInput()
+    @State private var returnAfterReading = false
     @State private var readerSelection: Book?
     @State private var bookToCustomize: Book?
     @State private var bookToMove: Book?
@@ -35,9 +37,9 @@ struct LibraryView: View {
     @Binding private var focusProgress: CGFloat
     @Namespace private var shelfTransitionNamespace
 
-    private struct FocusedBookSelection: Identifiable, Equatable {
+    private struct FocusedBookSelection: Identifiable {
         let book: Book
-        let sourceFrame: CGRect
+        let input: PickupInput
         var id: BookID { book.id }
     }
 
@@ -166,20 +168,20 @@ struct LibraryView: View {
             .onChange(of: readerSelection) { previous, current in
                 readerVisible = current != nil
                 guard current == nil, let closedBook = previous else { return }
+                let previousInput = focusedSelection?.input
                 Task {
                     await model.reload()
                     await nextActionModel.reload()
+                    guard readerSelection == nil, previousInput === focusedSelection?.input,
+                          previousInput?.returning != true else { return }
                     if nextActionModel.pendingReflection?.book.id == closedBook.id {
                         // Keep focused cover open so the user immediately sees the reflection prompt.
                         if focusedSelection?.book.id != closedBook.id {
-                            focusedSelection = FocusedBookSelection(book: closedBook, sourceFrame: .zero)
+                            focus(closedBook)
                             focusProgress = 1
                         }
-                    } else {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) {
-                            focusedSelection = nil
-                            focusProgress = 0
-                        }
+                    } else if focusedSelection?.id == closedBook.id {
+                        returnAfterReading = true
                     }
                 }
             }
@@ -234,10 +236,24 @@ struct LibraryView: View {
         !model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private func focus(_ book: Book) {
+        let input = PickupInput()
+        let selection = $focusedSelection
+        let progress = $focusProgress
+        input.onReturned = { [weak input] in
+            guard let input, selection.wrappedValue?.input === input else { return }
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            selection.wrappedValue = nil
+            withAnimation(.easeOut(duration: 0.10)) { progress.wrappedValue = 0 }
+        }
+        returnAfterReading = false
+        focusedSelection = FocusedBookSelection(book: book, input: input)
+    }
+
     private var bookcaseStage: some View {
         GeometryReader { proxy in
             let fullScreenSize = CGSize(
-                width: proxy.size.width,
+                width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
                 height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
             )
             ZStack {
@@ -252,10 +268,11 @@ struct LibraryView: View {
                         progressSnapshot: model.readingProgress,
                         highlightToken: model.highlightedBook?.token,
                         focusedBookID: focusedSelection?.book.id,
+                        pickupInput: focusedSelection?.input ?? idlePickup,
                         viewportSize: fullScreenSize,
-                        onSelectBook: { book, frame in
+                        onSelectBook: { book in
                             model.clearHighlight()
-                            focusedSelection = FocusedBookSelection(book: book, sourceFrame: frame)
+                            focus(book)
                         },
                         onDragStateChange: { dragging, warning in
                             isDragging3DBook = dragging
@@ -266,17 +283,6 @@ struct LibraryView: View {
                     .ignoresSafeArea()
                     .allowsHitTesting(focusedSelection == nil)
                     .accessibilityHidden(focusedSelection != nil)
-
-                    // Pre-warmed fixed-radius GPU blur + soft scrim: purely alpha-blended by
-                    // CoreAnimation at 120Hz (zero variable-radius blur recomputes & zero first-tap hitch!).
-                    ZStack {
-                        PersistentFocusBlurBackdrop(isDark: isDark)
-                            .opacity(Double(focusProgress) * 0.90)
-                        ShelfWoodPalette.focusScrim(dark: isDark)
-                            .opacity(Double(focusProgress))
-                    }
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
 
                     if let pending = nextActionModel.pendingReflection,
                        focusedSelection == nil {
@@ -314,20 +320,18 @@ struct LibraryView: View {
                     let latestBook = model.booksByID[focused.book.id] ?? focused.book
                     FocusedBookOverlay(
                         book: latestBook,
-                        coverImage: model.cover(for: latestBook),
+                        input: focused.input,
+                        returnAfterReading: returnAfterReading,
                         progress: model.progress(for: latestBook) ?? 0,
-                        sourceFrame: focused.sourceFrame,
+                        aspect: CGFloat(BookSpine3DAssets.bookDepthMeters / BookSpine3DAssets.ptToMeters)
+                            / CGFloat(BookSpineMetrics.height(for: latestBook, appearance: model.appearance(for: latestBook.id))),
                         viewportSize: proxy.size,
-                        topSafeAreaInset: proxy.safeAreaInsets.top,
+                        safeInsets: proxy.safeAreaInsets,
                         namespace: shelfTransitionNamespace,
                         hasPendingReflection: nextActionModel.pendingReflection?.book.id == latestBook.id,
                         focusProgress: $focusProgress,
                         onOpenReader: {
                             readerSelection = latestBook
-                        },
-                        onDismissComplete: {
-                            focusedSelection = nil
-                            focusProgress = 0
                         },
                         onPresentReflection: presentReflection,
                         onRequestCustomize: {
@@ -340,10 +344,11 @@ struct LibraryView: View {
                             model.pendingDeletion = latestBook
                         }
                     )
-                    .id(focused.book.id)
+                    .id(ObjectIdentifier(focused.input))
                     .zIndex(10)
                 }
             }
+            .coordinateSpace(name: "shelfStage")
             .onAppear {
                 lastViewportWidth = Double(proxy.size.width)
             }
@@ -582,7 +587,7 @@ struct LibraryView: View {
                     withAnimation(.snappy(duration: 0.2)) { showsSearch = true }
                 }
                 .opacity(Double(max(0, 1 - focusProgress * 1.4)) * (isDragging3DBook ? 0.25 : 1.0))
-                .allowsHitTesting(focusProgress < 0.05 && !isDragging3DBook)
+                .allowsHitTesting(focusedSelection == nil && !isDragging3DBook)
 
                 Spacer(minLength: 0)
 
@@ -594,7 +599,7 @@ struct LibraryView: View {
                     }
                     .opacity(Double(max(0, 1 - focusProgress * 1.6)) * (isDragging3DBook ? 0.25 : 1.0))
                     .scaleEffect(1 - 0.12 * min(1, focusProgress))
-                    .allowsHitTesting(focusProgress < 0.1 && !isDragging3DBook)
+                    .allowsHitTesting(focusedSelection == nil && !isDragging3DBook)
 
                     if let focused = focusedSelection {
                         let latestBook = model.booksByID[focused.book.id] ?? focused.book

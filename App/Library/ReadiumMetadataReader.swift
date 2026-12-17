@@ -21,9 +21,12 @@ import UIKit
     /// the library's generated cover treatment.
     func cover(at url: URL, fitting size: CGSize) async throws -> UIImage? {
         let publication = try await readium.open(url, allowUserInteraction: false)
+        try Task.checkCancellation()
         guard !publication.isRestricted else { throw ReadiumMetadataError.drmProtected }
         switch await publication.coverFitting(maxSize: size) {
-        case .success(let image): return image
+        case .success(let image):
+            try Task.checkCancellation()
+            return image
         case .failure(let error): throw error
         }
     }

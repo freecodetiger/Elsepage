@@ -2,214 +2,155 @@ import LibraryCore
 import SwiftUI
 import UIKit
 
-/// Foreground optical-focus stage shown when a book is pulled out of its wooden
-/// bookcase slot. Drives `focusProgress` in `[0, 1]` so the bookcase behind it
-/// blurs, recedes, and fades top/bottom chrome in continuous physical lockstep.
+/// A single selection owns its input. RealityKit samples this on each display frame
+/// so small changes of hand position never invalidate the whole bookcase.
+@MainActor
+final class PickupInput {
+    var frame: CGRect = .zero
+    var tilt: CGSize = .zero
+    var pull: CGFloat = 0
+    var returning = false
+    var onReturned: (() -> Void)?
+}
+
 struct FocusedBookOverlay: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let book: Book
-    let coverImage: UIImage?
+    let input: PickupInput
+    let returnAfterReading: Bool
     let progress: Double
-    let sourceFrame: CGRect
+    let aspect: CGFloat
     let viewportSize: CGSize
-    let topSafeAreaInset: CGFloat
+    let safeInsets: EdgeInsets
     let namespace: Namespace.ID
     let hasPendingReflection: Bool
     @Binding var focusProgress: CGFloat
 
     let onOpenReader: () -> Void
-    let onDismissComplete: () -> Void
     let onPresentReflection: () -> Void
     let onRequestCustomize: () -> Void
     let onRequestMoveSheet: () -> Void
     let onRequestDelete: () -> Void
 
     @State private var presented = false
-    @State private var dragOffsetY: CGFloat = 0
     @State private var isDismissing = false
+    @GestureState private var dragging = false
     @AccessibilityFocusState private var coverAccessibilityFocused: Bool
 
-    private var isDark: Bool { colorScheme == .dark }
-    private var seed: Int { ElsepageBookCoverMetrics.seed(for: book.id.rawValue) }
-
-    private var coverWidth: CGFloat {
-        let base: CGFloat = dynamicTypeSize.isAccessibilitySize ? 168 : 216
-        return min(base, max(150, viewportSize.width - 116))
-    }
-
-    private var coverHeight: CGFloat {
-        coverWidth / ElsepageBookCoverMetrics.aspectRatio
-    }
-
-    private var cornerRadius: CGFloat {
-        min(5, coverWidth * 0.024)
-    }
-
-    /// Distance from viewport center to the shelf slot center so the book extracts
-    /// along a continuous physical path from its exact bookcase position.
-    private var extractionStartOffset: CGSize {
-        guard sourceFrame.width > 0, sourceFrame.height > 0 else {
-            return CGSize(width: 0, height: 32)
-        }
-        let localMidY = sourceFrame.midY - topSafeAreaInset
-        let targetCenterY = viewportSize.height * 0.44
-        return CGSize(
-            width: sourceFrame.midX - viewportSize.width / 2,
-            height: localMidY - targetCenterY
-        )
-    }
-
-    private var dismissRatio: CGFloat {
-        min(1, max(0, dragOffsetY / 160))
-    }
-
     var body: some View {
-        let activeScale: CGFloat = presented
-            ? (1.0 - 0.14 * dismissRatio)
-            : (reduceMotion ? 0.95 : 0.34)
-        let activeOffsetX: CGFloat = presented ? 0 : (reduceMotion ? 0 : extractionStartOffset.width)
-        let activeOffsetY: CGFloat = presented
-            ? (dragOffsetY * 0.72)
-            : (reduceMotion ? 0 : extractionStartOffset.height)
-        let turnDegrees: Double = presented ? 0 : (reduceMotion ? 0 : -44)
-        let tiltDegrees: Double = reduceMotion ? 0 : Double(dismissRatio * 8)
-
+        let origin = CGPoint(x: safeInsets.leading, y: safeInsets.top)
+        let wide = viewportSize.width > viewportSize.height
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 28)) : AnyLayout(VStackLayout(spacing: 22))
+        let heightFraction: CGFloat = wide ? 0.70 : (dynamicTypeSize.isAccessibilitySize ? 0.39 : 0.54)
+        let width = min(viewportSize.width * (wide ? 0.40 : 0.71), viewportSize.height * heightFraction * aspect)
         ZStack {
-            // Transparent tap-to-return-to-shelf backdrop (the pre-warmed fixed-radius
-            // GPU blur & tint layer sits persistently in `LibraryView.bookcaseStage`).
             Color.clear
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
-                .onTapGesture {
-                    dismissAnimated()
-                }
+                .onTapGesture { dismissAnimated() }
+                .gesture(manipulation)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("放回书架")
                 .accessibilityHint("轻点把《\(book.title)》放回书架原位")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { dismissAnimated() }
 
-            // Focused book + clean CJK metadata card
-            VStack(spacing: 0) {
-                Spacer(minLength: 32)
+            layout {
+                // The only visible book is the scene entity. This target also defines
+                // the projection rectangle and the origin of the native reader zoom.
+                bookTarget
+                    .frame(width: width, height: width / aspect)
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named("shelfStage"))
+                            .offsetBy(dx: origin.x, dy: origin.y)
+                    } action: { frame in
+                        input.frame = frame
+                    }
 
-                focusedCover
-                    .scaleEffect(activeScale)
-                    .rotation3DEffect(
-                        .degrees(turnDegrees),
-                        axis: (x: 0, y: 1, z: 0),
-                        perspective: 0.45
-                    )
-                    .rotation3DEffect(
-                        .degrees(tiltDegrees),
-                        axis: (x: 1, y: 0, z: 0),
-                        perspective: 0.45
-                    )
-                    .offset(x: activeOffsetX, y: activeOffsetY)
-                    .opacity(presented ? 1 : (reduceMotion ? 0 : 0.85))
-                    .accessibilityFocused($coverAccessibilityFocused)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(bookAccessibilityLabel)
-                    .accessibilityHint("轻点打开阅读，或向下滑动放回书架")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction(named: "打开阅读") { onOpenReader() }
-                    .accessibilityAction(named: "放回书架") { dismissAnimated() }
-                    .accessibilityAction(named: "自定义书脊外观") { onRequestCustomize() }
-                    .accessibilityAction(named: "移至其他书架层") { onRequestMoveSheet() }
-                    .accessibilityAction(named: "从书架移除") { onRequestDelete() }
-
-                metadataBlock
-                    .padding(.top, 22)
-                    .padding(.horizontal, 28)
-                    .opacity(presented ? Double(max(0, 1 - dismissRatio * 1.4)) : 0)
-                    .offset(y: (presented ? 0 : 12) + dragOffsetY * 0.45)
-
-                Spacer(minLength: 48)
+                ViewThatFits(in: .vertical) {
+                    metadataBlock.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { metadataBlock.frame(maxWidth: .infinity) }
+                        .scrollBounceBehavior(.basedOnSize)
+                }
+                .padding(.vertical, 14)
+                .padding(.horizontal, 18)
+                .frame(maxWidth: wide ? min(350, viewportSize.width * 0.42) : min(380, viewportSize.width - 48))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .opacity(presented ? 1 : 0)
+                .allowsHitTesting(presented)
+                .accessibilityHidden(!presented)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .gesture(pullDownToReturnGesture)
+            .padding(.top, 54)
+            .padding(.bottom, 20)
         }
+        .disabled(isDismissing)
+        .accessibilityAction(.escape) { dismissAnimated() }
         .onAppear {
-            Haptics.bookPulled()
-            let animation: Animation = reduceMotion
-                ? .easeOut(duration: 0.22)
-                : .easeOut(duration: 0.34)
-            withAnimation(animation) {
-                presented = true
+            guard !input.returning else { return }
+            if focusProgress == 0 { Haptics.bookPulled() }
+            withAnimation(.easeOut(duration: reduceMotion ? 0.16 : 0.32)) {
                 focusProgress = 1
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                coverAccessibilityFocused = true
-            }
+        }
+        .task {
+            guard !presented, !input.returning else { return }
+            try? await Task.sleep(for: .milliseconds(reduceMotion ? 160 : 580))
+            guard !Task.isCancelled, !input.returning else { return }
+            withAnimation(.easeOut(duration: reduceMotion ? 0.1 : 0.25)) { presented = true }
+            coverAccessibilityFocused = true
+        }
+        .onChange(of: returnAfterReading, initial: true) { _, shouldReturn in
+            if shouldReturn { dismissAnimated() }
+        }
+        .onChange(of: dragging) { _, active in
+            if !active { releaseGrip() }
         }
     }
 
-    private var focusedCover: some View {
-        let baked = Perf.shared.timed(.shelfFocusCoverBake) {
-            ShelfCoverTextureCache.texture(
-                for: book,
-                image: coverImage,
-                seed: seed,
-                width: coverWidth,
-                cornerRadius: cornerRadius,
-                isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
-            )
-        }
-
-        return ZStack(alignment: .bottom) {
-            // Pre-baked ultra-soft floating studio shadow beneath the held book
-            Image(uiImage: BookShadowSprites.ambientPool(dark: isDark))
-                .resizable()
-                .frame(width: coverWidth * 1.38, height: 54)
-                .offset(y: 26)
-                .opacity(presented ? Double(0.95 - dismissRatio * 0.6) : 0)
-                .allowsHitTesting(false)
-
-            // Pre-baked soft rectangular drop-shadow sprite (zero offscreen `.shadow(radius:)` cost!)
-            Image(uiImage: BookShadowSprites.coverFloatShadow(dark: isDark))
-                .resizable()
-                .frame(width: coverWidth + 56, height: coverHeight + 56)
-                .offset(y: 12)
-                .allowsHitTesting(false)
-
-            Image(uiImage: baked)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: coverWidth, height: coverHeight)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .modifier(ZoomSource(id: book.id, namespace: namespace, active: presented, cornerRadius: cornerRadius))
-                .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .onTapGesture {
-                    guard !isDismissing else { return }
+    private var bookTarget: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .modifier(ZoomSource(id: book.id, namespace: namespace, cornerRadius: 4))
+            .onTapGesture {
+                guard !isDismissing else { return }
+                if presented { onOpenReader() } else { dismissAnimated() }
+            }
+            .gesture(manipulation)
+            .accessibilityElement(children: .ignore)
+            .accessibilityFocused($coverAccessibilityFocused)
+            .accessibilityLabel(bookAccessibilityLabel)
+            .accessibilityHint("轻点打开阅读，或向下滑动放回书架")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onOpenReader() }
+            .accessibilityAction(named: "放回书架") { dismissAnimated() }
+            .accessibilityAction(named: "自定义书脊外观") { onRequestCustomize() }
+            .accessibilityAction(named: "移至其他书架层") { onRequestMoveSheet() }
+            .accessibilityAction(named: "从书架移除") { onRequestDelete() }
+            .contextMenu {
+                Button {
                     onOpenReader()
+                } label: {
+                    Label(progress > 0 ? "继续阅读" : "开始阅读", systemImage: "book.pages")
                 }
-                .contextMenu {
-                    Button {
-                        onOpenReader()
-                    } label: {
-                        Label(progress > 0 ? "继续阅读" : "开始阅读", systemImage: "book.pages")
-                    }
-                    Button {
-                        onRequestCustomize()
-                    } label: {
-                        Label("自定义书脊外观", systemImage: "paintbrush")
-                    }
-                    Button {
-                        onRequestMoveSheet()
-                    } label: {
-                        Label("移至其他书架层", systemImage: "books.vertical")
-                    }
-                    Divider()
-                    Button(role: .destructive) {
-                        onRequestDelete()
-                    } label: {
-                        Label("从书架移除", systemImage: "trash")
-                    }
+                Button {
+                    onRequestCustomize()
+                } label: {
+                    Label("自定义书脊外观", systemImage: "paintbrush")
                 }
-        }
+                Button {
+                    onRequestMoveSheet()
+                } label: {
+                    Label("移至其他书架层", systemImage: "books.vertical")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    onRequestDelete()
+                } label: {
+                    Label("从书架移除", systemImage: "trash")
+                }
+            }
     }
 
     private var metadataBlock: some View {
@@ -292,45 +233,47 @@ struct FocusedBookOverlay: View {
         .accessibilityHidden(true)
     }
 
-    private var pullDownToReturnGesture: some Gesture {
-        DragGesture(minimumDistance: 8)
+    private var manipulation: some Gesture {
+        DragGesture(minimumDistance: 7)
+            .updating($dragging) { _, active, _ in active = true }
             .onChanged { value in
                 guard !isDismissing else { return }
-                let dy = max(0, value.translation.height)
-                dragOffsetY = dy
-                focusProgress = max(0, 1 - dy / 160)
+                let dx = value.translation.width
+                let dy = value.translation.height
+                let down = max(0, dy - abs(dx) * 0.8)
+                input.pull = min(1, down / 160)
+                if !reduceMotion {
+                    input.tilt = CGSize(
+                        width: max(-1, min(1, dx / 110)),
+                        height: max(-1, min(1, dy / 80))
+                    )
+                }
             }
             .onEnded { value in
-                guard !isDismissing else { return }
-                let dy = max(0, value.translation.height)
-                let predicted = max(0, value.predictedEndTranslation.height)
-                if dy >= 84 || predicted >= 140 {
+                let movement = value.translation
+                if movement.height > abs(movement.width) * 1.25,
+                   movement.height >= 98 || (movement.height >= 36 && value.predictedEndTranslation.height >= 170) {
                     dismissAnimated()
                 } else {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84)) {
-                        dragOffsetY = 0
-                        focusProgress = 1
-                    }
+                    releaseGrip()
                 }
             }
     }
 
-    private func dismissAnimated() {
+    private func releaseGrip() {
         guard !isDismissing else { return }
+        input.tilt = .zero
+        input.pull = 0
+    }
+
+    private func dismissAnimated() {
+        guard !input.returning else { return }
+        input.returning = true
         isDismissing = true
-        Perf.shared.startFrameBurst(label: "shelf.focus.dismiss", key: .shelfFocusDismissFrame, duration: 0.44)
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-        let duration: Double = reduceMotion ? 0.18 : 0.30
-        withAnimation(.easeOut(duration: duration)) {
-            presented = false
-            dragOffsetY = 0
-            focusProgress = 0
-        }
-        // Wait for the full ease-out curve to finish before unmounting so the 3D bookcase,
-        // blur backdrop, and top-right glass button settle smoothly with zero snap.
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.02) {
-            onDismissComplete()
-        }
+        Perf.shared.startFrameBurst(label: "shelf.focus.dismiss", key: .shelfFocusDismissFrame, duration: 1.0)
+        withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.20)) { presented = false }
+        // Keep the app bar non-interactive until the entity has actually landed.
+        withAnimation(.easeOut(duration: reduceMotion ? 0.18 : 0.80)) { focusProgress = 0.10 }
     }
 
     private var bookAccessibilityLabel: String {
@@ -344,35 +287,5 @@ struct FocusedBookOverlay: View {
             parts.append("未开始阅读")
         }
         return parts.joined(separator: "，")
-    }
-}
-
-/// Pre-warmed fixed-radius hardware `UIVisualEffectView` backdrop.
-/// Kept persistently mounted underneath `FocusedBookOverlay` and faded purely via
-/// GPU `.opacity(...)` so opening/closing a book triggers ZERO variable-radius blur
-/// shader recomputes and ZERO cold pipeline compilation hitches.
-struct PersistentFocusBlurBackdrop: UIViewRepresentable {
-    let isDark: Bool
-
-    func makeUIView(context: Context) -> UIVisualEffectView {
-        let style: UIBlurEffect.Style = isDark ? .systemThinMaterialDark : .systemThinMaterialLight
-        let view = UIVisualEffectView(effect: UIBlurEffect(style: style))
-        view.isUserInteractionEnabled = false
-        return view
-    }
-
-    func updateUIView(_ uiView: UIVisualEffectView, context: Context) {
-        let desiredStyle: UIBlurEffect.Style = isDark ? .systemThinMaterialDark : .systemThinMaterialLight
-        if context.coordinator.lastDark != isDark {
-            context.coordinator.lastDark = isDark
-            uiView.effect = UIBlurEffect(style: desiredStyle)
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(lastDark: isDark) }
-
-    final class Coordinator {
-        var lastDark: Bool
-        init(lastDark: Bool) { self.lastDark = lastDark }
     }
 }

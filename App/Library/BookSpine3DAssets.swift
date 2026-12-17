@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreText
 import Foundation
 import LibraryCore
+import Metal
 import RealityKit
 import UIKit
 
@@ -21,6 +22,14 @@ enum BookSpine3DAssets {
         let c = NSCache<NSString, TextureResource>()
         c.countLimit = 180
         return c
+    }()
+
+    /// Per-book mip chains are much larger than the thin spine textures.
+    private static let printCache: NSCache<NSString, TextureResource> = {
+        let cache = NSCache<NSString, TextureResource>()
+        cache.countLimit = 3
+        cache.totalCostLimit = 48 * 1024 * 1024
+        return cache
     }()
 
     private static var didRequestSystemSongti = false
@@ -149,12 +158,125 @@ enum BookSpine3DAssets {
         headband.position = SIMD3(0, h - 0.0028, d / 2 - 0.0024)
         root.addChild(headband)
 
+        let tailband = ModelEntity(mesh: headbandMesh, materials: [headMat])
+        tailband.position = SIMD3(0, 0.002, d / 2 - 0.0024)
+        root.addChild(tailband)
+
         // 5. Hit-testing collision box covering the full book volume
         let shape = ShapeResource.generateBox(size: [w, h, d + crownBulge])
             .offsetBy(translation: SIMD3(0, h / 2, crownBulge / 2))
         root.components.set(CollisionComponent(shapes: [shape]))
 
         return root
+    }
+
+    /// Local +Z is the spine. Viewed from -X, a reader sees +Z on their
+    /// right. Both thumbnail and print use the same board and UV convention.
+    static func preparePickup(
+        entity: Entity, book: Book, model: LibraryModel, width: Float, height: Float
+    ) async {
+        guard !Task.isCancelled, width > 0, height > 0 else { return }
+        let key = "\(book.id.rawValue):\(height):\(book.title):\(book.author ?? "")" as NSString
+        let style = resolveBinding(for: book, custom: model.appearance(for: book.id).binding)
+        let cloth = style == .clothRaisedBands || style == .classicFrame
+        let details = Entity()
+        details.name = "pickupDetails"
+        entity.findEntity(named: details.name)?.removeFromParent()
+        entity.addChild(details)
+
+        func display(_ texture: TextureResource) {
+            guard !Task.isCancelled, details.parent === entity else { return }
+            let aspect = Float(texture.width) / Float(max(1, texture.height))
+            guard let mesh = makePrintMesh(width: width, height: height, aspect: aspect) else { return }
+            var sampler = MaterialParameters.Texture.Sampler()
+            sampler.modify {
+                $0.minFilter = .linear
+                $0.magFilter = .linear
+                $0.mipFilter = .linear
+                $0.maxAnisotropy = 8
+                $0.sAddressMode = .clampToEdge
+                $0.tAddressMode = .clampToEdge
+            }
+            var material = PhysicallyBasedMaterial()
+            material.baseColor = .init(tint: .white, texture: .init(texture, sampler: sampler))
+            material.roughness = .init(floatLiteral: cloth ? 0.84 : 0.54)
+            material.specular = .init(floatLiteral: cloth ? 0.08 : 0.22)
+            if cloth, let normal = BookcasePBRTextures.clothNormalTexture() {
+                material.normal = .init(texture: .init(normal))
+            }
+            details.children.first?.removeFromParent()
+            details.addChild(ModelEntity(mesh: mesh, materials: [material]))
+        }
+
+        if let cached = printCache.object(forKey: key) {
+            display(cached)
+            return
+        }
+
+        let options = TextureResource.CreateOptions(semantic: .color, mipmapsMode: .allocateAndGenerateAll)
+        async let artwork = model.pickupArtwork(for: book)
+        let thumbnail = model.cover(for: book)
+        if let thumbnail, thumbnail.imageOrientation == .up, let image = thumbnail.cgImage,
+           let preview = try? await TextureResource(image: image, options: options) {
+            display(preview)
+        }
+        let original = await artwork
+        guard !Task.isCancelled, details.parent === entity, model.booksByID[book.id] != nil else { return }
+        guard let printImage = await PickupPrint.image(
+            artwork: original ?? thumbnail, title: book.title, author: book.author,
+            seed: ElsepageBookCoverMetrics.seed(for: book.id.rawValue),
+            aspect: CGFloat(bookDepthMeters / height)
+        ), !Task.isCancelled,
+        let texture = try? await TextureResource(image: printImage, options: options),
+        !Task.isCancelled, details.parent === entity else { return }
+        // RGBA8 plus the full mip pyramid. Retry transient or missing artwork
+        // next time instead of pinning a low-resolution substitute.
+        if original != nil {
+            printCache.setObject(texture, forKey: key, cost: texture.width * texture.height * 16 / 3)
+        }
+        display(texture)
+    }
+
+    /// A pressed hinge in the jacket catches the moving key light. Keep the
+    /// image inside the board without stretching or cutting off title glyphs.
+    /// Clamped sampling carries the print's edge colour through the bleed.
+    private static func makePrintMesh(width: Float, height: Float, aspect: Float) -> MeshResource? {
+        let inset: Float = 0.0009
+        let span = bookDepthMeters - 2 * inset
+        let faceHeight = height - 2 * inset
+        let ratio = span / faceHeight
+        let uScale = max(1, ratio / max(0.01, aspect))
+        let vScale = max(1, aspect / ratio)
+        // Distance from the right edge, surface relief, in millimetres.
+        let profile: [(Float, Float)] = [
+            (span * 1000, 0.08), (span * 1000 - 1, 0.36), (9, 0.36),
+            (7, 0.36), (6, 0.19), (5.5, 0.08), (5, 0.08), (4.5, 0.19),
+            (3.5, 0.36), (1, 0.36), (0, 0.08)
+        ]
+        let strip = profile.map { SIMD3<Float>(-width / 2 - $0.1 * 0.001, 0, span / 2 - $0.0 * 0.001) }
+        var vertices: [SIMD3<Float>] = []
+        var normals: [SIMD3<Float>] = []
+        var coordinates: [SIMD2<Float>] = []
+        var indices: [UInt32] = []
+        for (index, point) in strip.enumerated() {
+            let tangent = strip[min(index + 1, strip.count - 1)] - strip[max(index - 1, 0)]
+            let normal = simd_normalize(simd_cross(tangent, SIMD3<Float>(0, 1, 0)))
+            for v: Float in [0, 1] {
+                vertices.append(point + SIMD3(0, inset + v * faceHeight, 0))
+                normals.append(normal)
+                coordinates.append(SIMD2(0.5 + point.z / span * uScale, 0.5 + (v - 0.5) * vScale))
+            }
+            if index > 0 {
+                let i = UInt32(index * 2)
+                indices.append(contentsOf: [i - 2, i, i + 1, i - 2, i + 1, i - 1])
+            }
+        }
+        var mesh = MeshDescriptor(name: "right-bound-jacket")
+        mesh.positions = MeshBuffer(vertices)
+        mesh.normals = MeshBuffer(normals)
+        mesh.textureCoordinates = MeshBuffer(coordinates)
+        mesh.primitives = .triangles(indices)
+        return try? MeshResource.generate(from: [mesh])
     }
 
     /// Renders a live 2D `UIImage` preview of a book's spine for the customization sheet.

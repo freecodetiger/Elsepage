@@ -59,6 +59,7 @@ targets:
         NSSpeechRecognitionUsageDescription: "用于把你的语音感想转成可编辑文字。"
         LSSupportsOpeningDocumentsInPlace: false
         UISupportsDocumentBrowser: false
+        NSMotionUsageDescription: "在拿起书本时根据设备倾斜角度轻微调整书本视角。"
         CADisableMinimumFrameDurationOnPhone: true
         UIAppFonts:
           - LXGWWenKaiLite-Regular.ttf
