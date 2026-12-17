@@ -82,6 +82,8 @@ Resume file: .planning/phases/19-brain-observability/19-SUMMARY.md
 
 ## Quick Tasks Completed
 
+- 2026-12-17：3D 取书、右脊高清封面、把玩与可逆归架。提交 `aa7246b`、`9b1e566`。460 项包测试和 iOS SDK 类型检查通过，真机手势、光照与帧率待验。[执行记录](quick/261217-jep-shelf-pickup/SUMMARY.md)
+
 - 2026-12-02：书架和全部书籍改为同一页的原生纵向滚动，短拖可停在中间，两个按钮滚向对应区段。提交 `4a71fa8`，444 项包测试与 iOS SDK 类型检查通过，UI 手势用例待运行。[执行记录](quick/261202-w55-stack-bookshelf-and-grid-in-one-vertical/261202-w55-SUMMARY.md)
 
 - 2026-12-02：书架与网格随纵向手势过渡，按松手速度和距离完成或取消切换，网格仅在顶部允许下拉收拢。提交 `6e78eb8`，444 项包测试与 iOS SDK 类型检查通过，新增 UI 手势用例待运行。[执行记录](quick/261202-ut0-make-bookshelf-expand-and-collapse-follo/261202-ut0-SUMMARY.md)

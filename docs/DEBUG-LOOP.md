@@ -14,6 +14,7 @@
 | 全链路因果观测 | 部分：动作关联和结果快照已有，缺通用事务、Provider、后台任务事件 |
 | UI 像素采集 | `GET /screenshot` 可随时拍下 App 自身窗口；拍的是当前画面，不能自己切页面 |
 | 语音文件重转写 | `GET /audio` 列出已保存音频，`POST /transcribe` 按指定配置重跑识别。**机制**已断言（非空转写、设备回显的配置与请求一致）；准确率数字是**报告而非断言**——尚无可确立的门槛。设备侧未验证，见 `docs/testing/voice/2026-10-09-transcription-measurement.md` |
+| 3D 取书与归架 | 包测试检查轨迹、右脊、极限倾斜与中断归位。HTTP 不驱动 RealityKit 手势，设备检查见下方取书场景。 |
 | UI 手势、真实帧率 | 未自动化，需真机手测/专用工具 |
 | 书架的横滑与纵向滚动 | XCUITest 检查横滑选书、点击进入阅读、两个区段随短拖同距移动、反向返回和跳转按钮，待设备运行。真机检查停在中间时书架和网格按顺序相邻、从网格接着滚回书架、短快滑的系统惯性、减弱动态效果下的跳转，以及网格长按拖动。可用 `screenshot` 检查中间位置和左右书底接触影，滚动帧率需设备性能测量 |
 | 自动构建、安装、CI、多设备管理、MCP | 未实现；构建安装仍按项目分工由用户完成 |
@@ -105,6 +106,15 @@ Xcode 覆盖安装并启动后服务自动恢复；仅安装而未启动、App �
 - 2026-11-16：新增 DEBUG 启动参数 `-seed-library`：通过真实导入管线把 `Resources/DebugBooks/` 里的 5 本样例 EPUB 加进书架（已有 ≥3 本时跳过），用于多书场景与拖拽换位回归。另一个参数 `-fake-provider [slow|failure]` 注入确定性 AI 客户端，见下条。
 - 2026-11-16：新增 `Tests/ReadLoopUITests`（XCUITest，独立于本 HTTP 框架）：5 条无障碍审计（`hitRegion` / `sufficientElementDescription` 阻断，`contrast` / `textClipped` / `dynamicType` 只报告）+ 2 条性能基线（冷启动 1.508 s、点书→chrome 2.242 s，各 3 次）+ 3 条 AI 链路用例（流式/停止、失败/重试、引用）。AI 用例通过 DEBUG 启动参数 `-fake-provider [slow|failure]` 注入确定性 `ModelClientFactory`（`App/Debug/FakeModelProvider.swift`），不写 Key、不出网；它验证的是 App 侧链路，不证明真实 Provider 的网络/鉴权行为。它不替代真机 VoiceOver 走查，也不驱动本框架的场景。`DesignSystemTests` 快照已迁移到 `swift-snapshot-testing` 1.19.7；`swift test` 411 通过。iOS 模拟器下 `ReadLoopCoreTests` 有 14 条 Swift Testing 断言失败（同一批用例在 macOS `swift test` 通过），待单独排查。
 - 2026-10-07：`/screenshot` 已在 iPhone 17 / iOS 26.6 真机验证。scale=2 输出 804×1748、8-bit RGB、约 363KB PNG，内容是 App 书架的真实画面。此改动**未升级** `protocolVersion`（新增路由向后兼容）也未升级 `instrumentationVersion`（不是性能观测）；旧构建请求该路由返回 404。截图含用户真实书库，属个人数据，按第 6 条只留本机路径不进仓库。
+
+### 2026-12-17 书架取书、把玩与归架
+
+本次只修改展示与交互，未增加数据库动作。现有 DEBUG 场景无法制造触摸、读取实体姿态或断言实际屏幕像素。旧横滑书架 UI 用例不覆盖此场景。
+
+- `swift test` 通过 430 项 Swift Testing 和 30 项 XCTest。新增 `ShelfPickupMotionTests.swift` 检查九个起点、层板净空、右脊与封面法线、拖动极值及 30/60/120 Hz 下多时点中断。采样频率不代表设备帧率。
+- `python3 Scripts/debug_loop.py status` 连接超时，`python3 Scripts/debug_loop.py perf` 连接重置。本轮没有真机基线、截图或手势验收结果。
+- 用户安装并启动新 DEBUG 版后，在四角和中间各选厚薄书，含有书签、高清封面、缺图三种情况。确认先离开层板再转动，右脊可见、字向正确、封面锐利、周围书架虚化。检查左右拨动、短拖回弹、长拖归位、抽到一半点背景取消、换层与修改装帧、打开阅读后返回、有待写反思时保留焦点。归位后检查原槽、接触影、书签、滚动及长按拖排。横竖屏、深色和减弱动态效果各复测。
+- 分安装首次、冷启动、连续取放三组，在操作后运行 `python3 Scripts/debug_loop.py perf`，记录 `shelf.focus.open`（1.05 秒）与 `shelf.focus.dismiss`（1 秒）的 firstGap、p95、max、miss60、miss120 和 syncs。旧版封面烘焙与 SwiftUI 模糊耗时桶已不代表新路径。可在停稳时用 `screenshot` 辅助检查，若无法捕获 Metal 内容，以用户设备录屏为准。
 
 ## 后续扩展
 
