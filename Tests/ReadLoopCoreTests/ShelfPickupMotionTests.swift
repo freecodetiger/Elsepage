@@ -10,7 +10,6 @@ import LibraryCore
                                          lip: 0.096, target: [0, -0.35, 0.48])
             let home = path.pose(at: 0)
             #expect(simd_distance(home.origin, start) < 0.000001)
-            #expect(home.cameraRetreat == 0)
             var previous = home.origin
             for frame in 1...180 {
                 let t = Float(frame) / 180
@@ -31,10 +30,9 @@ import LibraryCore
             }
             let held = path.pose(at: 1)
             let spine = held.rotation.act([0, 0, 1])
-            #expect(spine.x > 0.95 && spine.z > 0.1)
-            #expect(held.rotation.act([-1, 0, 0]).z > 0.95)
+            #expect(spine.x > 0.90 && spine.z > 0.39)
+            #expect(held.rotation.act([-1, 0, 0]).z > 0.90)
             #expect(simd_distance(held.origin + held.rotation.act([0, 0.1, 0]), path.target) < 0.00001)
-            #expect(held.cameraRetreat == 0)
         }
     }
 }
@@ -54,7 +52,7 @@ import LibraryCore
                         for z: Float in [-0.071, 0.075] {
                             let point = pose.origin + pose.rotation.act([x, y, z])
                             minClearance = min(minClearance, point.z - path.lip)
-                            minCameraDistance = min(minCameraDistance, 0.476 + pose.cameraRetreat - point.z)
+                            minCameraDistance = min(minCameraDistance, 0.476 - point.z)
                         }
                     }
                 }
@@ -90,4 +88,33 @@ import LibraryCore
     }
     #expect(path.pose(at: -1).origin == path.pose(at: 0).origin)
     #expect(path.pose(at: 2).origin == path.pose(at: 1).origin)
+}
+
+@Test func bottomRibbonKeepsItsPageAndClearsShelf() {
+    for progress in [0.0, 0.5, 1.0] {
+        var ribbon = ShelfRibbon(width: 0.035, height: 0.2, depth: 0.142, lip: 0.091, progress: progress)
+        let anchor = ribbon.points.first!
+        #expect(ribbon.points.last!.z > 0.091)
+        for step in 0...100 {
+            ribbon.update(rotation: simd_quatf(angle: Float(step) / 90, axis: [0,1,0]),
+                          speed: .zero, slide: Float(step) / 500, dt: 1 / 60)
+            #expect(ribbon.points.first! == anchor)
+            #expect(ribbon.points.count <= 60)
+            for (a,b) in zip(ribbon.points, ribbon.points.dropFirst()) {
+                #expect(simd_distance(a,b) < 0.01)
+            }
+        }
+        #expect(ribbon.points.last!.y < -0.055)
+        #expect(abs(ribbon.points.last!.x - anchor.x) < 0.0001)
+    }
+}
+
+@Test func pickupKeepsPrintedSpineFacingReader() {
+    let path = ShelfPickupMotion(slot: [0,0,0], height: 0.196, depth: 0.142, lip: 0.096, target: [0,0,0.4])
+    for x: Float in [-1.06, 0, 1.06] {
+        for frame in 0...120 {
+            let pose = path.pose(at: Float(frame)/120, tilt: [x, 1.12], pull: 1)
+            #expect(pose.rotation.act([0,0,1]).z > 0.28)
+        }
+    }
 }

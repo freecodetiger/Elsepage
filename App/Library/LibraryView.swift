@@ -20,6 +20,10 @@ struct LibraryView: View {
     @State private var focusedSelection: FocusedBookSelection?
     @State private var idlePickup = PickupInput()
     @State private var returnAfterReading = false
+    @State private var turning = false
+    @Environment(\.colorScheme) private var spreadScheme
+    @State private var paperOpacity = 0.0
+    @State private var paperColor = Color.clear
     @State private var readerSelection: Book?
     @State private var bookToCustomize: Book?
     @State private var bookToMove: Book?
@@ -61,6 +65,21 @@ struct LibraryView: View {
     }
 
     private var isDark: Bool { colorScheme == .dark }
+
+    @MainActor private func animateBook(_ input: PickupInput, closing: Bool) async {
+        let start = CACurrentMediaTime()
+        while focusedSelection?.input === input {
+            let t = min(1, Float((CACurrentMediaTime() - start) / (closing ? 0.83 : 1.0)))
+            input.opening = closing ? 1 - t : t
+            // Use the same curve in both directions, including interrupted frames.
+            let u = min(1, max(0, (Double(input.opening) - 0.61) / 0.37))
+            let alpha = u * u * (3 - 2 * u)
+            if paperOpacity != alpha { paperOpacity = alpha }
+            if t >= 1 { break }
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        if closing { turning = false }
+    }
 
     var body: some View {
         NavigationStack {
@@ -147,10 +166,29 @@ struct LibraryView: View {
             // horizontal page-turn swipe from the left edge dragged the whole
             // reader away like a sheet. The zoom transition still runs from the
             // matched focused cover.
-            .fullScreenCover(item: $readerSelection) { book in
+            .overlay {
+                if turning {
+                    paperColor.ignoresSafeArea().opacity(paperOpacity).transaction { $0.animation = nil }
+                    if let book = readerSelection {
+                        ReaderScreen(model: model.readerModel(for: book), fromSpread: true,
+                                     closeSpread: { readerSelection = nil }, onPaperChange: { paperColor = $0 }, settings: settings) {
+                            Task {
+                                await model.reload()
+                                await nextActionModel.reload()
+                            }
+                        }
+                        .transition(.identity)
+                    }
+                }
+            }
+            .fullScreenCover(item: Binding<Book?>(
+                get: { turning ? nil : readerSelection },
+                set: { if !turning { readerSelection = $0 } }
+            )) { book in
                 ReaderScreen(
                     model: model.readerModel(for: book),
                     openingCover: model.cover(for: book),
+                    fromSpread: turning,
                     settings: settings
                 ) {
                     Task {
@@ -158,16 +196,13 @@ struct LibraryView: View {
                         await nextActionModel.reload()
                     }
                 }
-                .modifier(
-                    BookZoomNavigationTransition(
-                        sourceID: book.id,
-                        namespace: shelfTransitionNamespace
-                    )
-                )
             }
             .onChange(of: readerSelection) { previous, current in
                 readerVisible = current != nil
                 guard current == nil, let closedBook = previous else { return }
+                if turning, let input = focusedSelection?.input {
+                    Task { await animateBook(input, closing: true) }
+                }
                 let previousInput = focusedSelection?.input
                 Task {
                     await model.reload()
@@ -181,7 +216,7 @@ struct LibraryView: View {
                             focusProgress = 1
                         }
                     } else if focusedSelection?.id == closedBook.id {
-                        returnAfterReading = true
+                        returnAfterReading = false
                     }
                 }
             }
@@ -331,7 +366,19 @@ struct LibraryView: View {
                         hasPendingReflection: nextActionModel.pendingReflection?.book.id == latestBook.id,
                         focusProgress: $focusProgress,
                         onOpenReader: {
-                            readerSelection = latestBook
+                            guard !turning else { return }
+                            if reduceMotion { readerSelection = latestBook; return }
+                            let preferences = model.readerModel(for: latestBook).preferences
+                            paperColor = ReaderPageBackground.color(for: preferences.theme, colorScheme: spreadScheme)
+                            turning = true
+                            focused.input.fraction = Float(model.progress(for: latestBook) ?? 0)
+                            Task {
+                                await animateBook(focused.input, closing: false)
+                                guard focusedSelection?.input === focused.input else { turning = false; return }
+                                var tx = Transaction()
+                                tx.disablesAnimations = true
+                                withTransaction(tx) { readerSelection = latestBook }
+                            }
                         },
                         onPresentReflection: presentReflection,
                         onRequestCustomize: {
@@ -344,6 +391,8 @@ struct LibraryView: View {
                             model.pendingDeletion = latestBook
                         }
                     )
+                    .environment(\.shelfTurning, turning)
+                    .allowsHitTesting(!turning)
                     .id(ObjectIdentifier(focused.input))
                     .zIndex(10)
                 }

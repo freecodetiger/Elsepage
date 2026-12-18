@@ -91,7 +91,7 @@ enum BookSpine3DAssets {
         root.name = "book:\(book.id.rawValue.uuidString)"
 
         // 1. Curved cylindrical front spine face with baked @5x editorial CJK typography + linen normal
-        let crownBulge = min(0.0040, w * 0.13)
+        let crownBulge = min(0.0016, w * 0.045)
         if let spineMesh = makeCurvedSpineMesh(width: w, height: h, depth: d, crownBulge: crownBulge) {
             var spineMat = PhysicallyBasedMaterial()
             if let tex = cachedSpineTexture(
@@ -104,7 +104,14 @@ enum BookSpine3DAssets {
                 progress: progress,
                 dark: dark
             ) {
-                spineMat.baseColor = .init(tint: .white, texture: .init(tex))
+                var sampler = MaterialParameters.Texture.Sampler()
+                sampler.modify {
+                    $0.minFilter = .linear
+                    $0.magFilter = .linear
+                    $0.mipFilter = .linear
+                    $0.maxAnisotropy = 8
+                }
+                spineMat.baseColor = .init(tint: .white, texture: .init(tex, sampler: sampler))
             } else {
                 spineMat.baseColor = .init(tint: palette.base)
             }
@@ -134,6 +141,7 @@ enum BookSpine3DAssets {
         let sideBoardMesh = MeshResource.generateBox(size: [boardThickness, h, d], cornerRadius: 0.0010)
         let leftBoard = ModelEntity(mesh: sideBoardMesh, materials: [boardMat])
         leftBoard.position = SIMD3(-w / 2 + boardThickness / 2, h / 2, 0)
+        leftBoard.name = "frontBoard"
         root.addChild(leftBoard)
 
         let rightBoard = ModelEntity(mesh: sideBoardMesh, materials: [boardMat])
@@ -144,9 +152,10 @@ enum BookSpine3DAssets {
         let pageW = max(0.004, w - boardThickness * 2.05)
         let pageH = max(0.02, h - 0.0044)
         let pageD = d - 0.0045
-        let pageMesh = MeshResource.generateBox(size: [pageW, pageH, pageD])
+        let pageMesh = MeshResource.generateBox(size: [pageW, pageH, pageD], cornerRadius: 0.00065)
         let pageEntity = ModelEntity(mesh: pageMesh, materials: [BookcasePBRTextures.pageBlockMaterial()])
         pageEntity.position = SIMD3(0, pageH / 2 + 0.0018, -0.0018)
+        pageEntity.name = "paper"
         root.addChild(pageEntity)
 
         // 4. Tiny woven cloth headband tucked right behind the top of the spine crown
@@ -346,108 +355,98 @@ enum BookSpine3DAssets {
         }
     }
 
-    // MARK: - 3D Draped Silk Ribbon Bookmark (100% Gravity-Obeying, Right Margin)
-
-    static func makeDrapedSilkRibbonEntity(
-        bookWidth w: Float,
-        bookHeight h: Float,
-        plankFrontZ: Float,
-        plankThickness: Float,
-        dark: Bool
-    ) -> ModelEntity? {
-        let zFront = bookDepthMeters / 2 + 0.0044
-        let zLip = plankFrontZ + 0.0030
-        let ribbonWidth: Float = 0.0030
-        let rightEdgeX = max(0.010, w * 0.40)
-
-        let controlPoints: [SIMD3<Float>] = [
-            SIMD3(rightEdgeX - 0.0022, h - 0.0026, bookDepthMeters / 2 - 0.006),
-            SIMD3(rightEdgeX - 0.0006, h + 0.0016, zFront - 0.0014),
-            SIMD3(rightEdgeX + 0.0002, h - 0.015,  zFront + 0.0005),
-            SIMD3(rightEdgeX + 0.0004, h * 0.48,   zFront + 0.0008),
-            SIMD3(rightEdgeX + 0.0008, 0.014,      zFront + 0.0020),
-            SIMD3(rightEdgeX + 0.0036, 0.0018,     zLip - 0.0025),
-            SIMD3(rightEdgeX + 0.0056, -0.0050,    zLip + 0.0014),
-            SIMD3(rightEdgeX + 0.0074, -plankThickness - 0.011, zLip + 0.0006),
-            SIMD3(rightEdgeX + 0.0066, -plankThickness - 0.022, zLip - 0.0010),
-        ]
-
-        var path: [SIMD3<Float>] = []
-        let subdivisions = 4
-        for i in 0..<(controlPoints.count - 1) {
-            let p0 = controlPoints[max(0, i - 1)]
-            let p1 = controlPoints[i]
-            let p2 = controlPoints[i + 1]
-            let p3 = controlPoints[min(controlPoints.count - 1, i + 2)]
-            for s in 0..<subdivisions {
-                let t = Float(s) / Float(subdivisions)
-                path.append(catmullRom(p0, p1, p2, p3, t: t))
-            }
+    @MainActor
+    final class WovenRibbon {
+        struct Vertex {
+            var point: SIMD3<Float>
+            var normal: SIMD3<Float>
+            var uv: SIMD2<Float>
         }
-        path.append(controlPoints.last!)
+        let entity: ModelEntity
+        private let mesh: LowLevelMesh
+        private var path: ShelfRibbon
+        private var lastPin: SIMD3<Float>?
+        private let columns = 9
+        private var lastCount = 0
+        private var lastPoints: [SIMD3<Float>] = []
 
-        var positions: [SIMD3<Float>] = []
-        var normals: [SIMD3<Float>] = []
-        var uvs: [SIMD2<Float>] = []
-        var indices: [UInt32] = []
-
-        let halfW = ribbonWidth / 2
-        for i in 0..<path.count {
-            let p = path[i]
-            let tangent: SIMD3<Float>
-            if i == 0 {
-                tangent = simd_normalize(path[1] - path[0])
-            } else if i == path.count - 1 {
-                tangent = simd_normalize(path[i] - path[i - 1])
-            } else {
-                tangent = simd_normalize(path[i + 1] - path[i - 1])
+        init(width: Float, height: Float, depth: Float, lip: Float, progress: Double, dark: Bool) throws {
+            path = ShelfRibbon(width: width, height: height, depth: depth, lip: lip, progress: progress)
+            var descriptor = LowLevelMesh.Descriptor()
+            descriptor.vertexCapacity = 60 * columns
+            descriptor.vertexAttributes = [
+                .init(semantic: .position, format: .float3, offset: 0),
+                .init(semantic: .normal, format: .float3, offset: 16),
+                .init(semantic: .uv0, format: .float2, offset: 32)
+            ]
+            descriptor.vertexLayouts = [.init(bufferIndex: 0, bufferStride: MemoryLayout<Vertex>.stride)]
+            descriptor.indexType = .uint32
+            descriptor.indexCapacity = 59 * (columns - 1) * 6
+            mesh = try LowLevelMesh(descriptor: descriptor)
+            var material = BookcasePBRTextures.silkRibbonMaterial(dark: dark)
+            material.faceCulling = .none
+            entity = ModelEntity(mesh: try MeshResource(from: mesh), materials: [material])
+            mesh.withUnsafeMutableIndices { raw in
+                let buffer = raw.bindMemory(to: UInt32.self)
+                var cursor = 0
+                for row in 1..<60 {
+                    for col in 1..<columns {
+                        let d = UInt32(row * columns + col)
+                        let b = d - UInt32(columns)
+                        for i in [b - 1, d - 1, d, b - 1, d, b] {
+                            buffer[cursor] = i
+                            cursor += 1
+                        }
+                    }
+                }
             }
-            let right = SIMD3<Float>(1, 0, 0)
-            let normal = simd_normalize(simd_cross(right, tangent))
-
-            let vCoord = Float(i) / Float(max(1, path.count - 1))
-            positions.append(p - right * halfW)
-            positions.append(p + right * halfW)
-            normals.append(normal)
-            normals.append(normal)
-            uvs.append(SIMD2(0, vCoord))
-            uvs.append(SIMD2(1, vCoord))
-
-            if i > 0 {
-                let base = UInt32((i - 1) * 2)
-                indices.append(contentsOf: [base, base + 1, base + 3, base, base + 3, base + 2])
-            }
+            draw()
         }
 
-        let tipBase = UInt32(positions.count - 2)
-        let lastP = path.last!
-        let notchP = lastP + SIMD3<Float>(0, 0.0034, 0)
-        positions.append(notchP)
-        normals.append(SIMD3(0, 0, 1))
-        uvs.append(SIMD2(0.5, 1.0))
-        let tipLeft = lastP + SIMD3<Float>(-halfW, -0.0038, 0)
-        let tipRight = lastP + SIMD3<Float>(halfW, -0.0038, 0)
-        positions.append(tipLeft)
-        positions.append(tipRight)
-        normals.append(SIMD3(0, 0, 1))
-        normals.append(SIMD3(0, 0, 1))
-        uvs.append(SIMD2(0, 1.0))
-        uvs.append(SIMD2(1, 1.0))
-        let notchIdx = tipBase + 2
-        let leftTipIdx = tipBase + 3
-        let rightTipIdx = tipBase + 4
-        indices.append(contentsOf: [tipBase, leftTipIdx, notchIdx, tipBase + 1, notchIdx, rightTipIdx])
+        func update(transform: Transform, slide: Float, dt: Float) {
+            entity.transform = transform
+            let pin = transform.translation + transform.rotation.act(path.points[24] * transform.scale)
+            let speed = dt > 0 ? (pin - (lastPin ?? pin)) / dt : .zero
+            lastPin = pin
+            path.update(rotation: transform.rotation, speed: speed, slide: slide, dt: dt)
+            draw()
+        }
 
-        var desc = MeshDescriptor(name: "silk-ribbon")
-        desc.positions = MeshBuffer(positions)
-        desc.normals = MeshBuffer(normals)
-        desc.textureCoordinates = MeshBuffer(uvs)
-        desc.primitives = .triangles(indices)
-
-        guard let mesh = try? MeshResource.generate(from: [desc]) else { return nil }
-        var mat = BookcasePBRTextures.silkRibbonMaterial(dark: dark)
-        mat.faceCulling = .none
-        return ModelEntity(mesh: mesh, materials: [mat])
+        private func draw() {
+            let points = path.points
+            guard points != lastPoints else { return }
+            lastPoints = points
+            mesh.withUnsafeMutableBytes(bufferIndex: 0) { raw in
+                let vertices = raw.bindMemory(to: Vertex.self)
+                var arc: Float = 0
+                for i in points.indices {
+                    if i > 0 { arc += simd_distance(points[i], points[i - 1]) }
+                    let delta = points[min(points.count - 1, i + 1)] - points[max(0, i - 1)]
+                    let tangent = simd_length(delta) > 0.00001 ? simd_normalize(delta) : SIMD3<Float>(0,-1,0)
+                    let turn = min(1, max(0, Float(i - 20) / 4))
+                    let angle = Float.pi / 2 * (1 - turn) + 0.85 * min(1, max(0, -points[i].y / 0.022)) * turn
+                    let axis = SIMD3<Float>(cos(angle), 0, sin(angle))
+                    let normal = simd_normalize(simd_cross(tangent, axis))
+                    let side = simd_cross(normal, tangent)
+                    for j in 0..<columns {
+                        let u = Float(j) / Float(columns - 1)
+                        let x = u * 2 - 1
+                        let hem: Float = abs(x) == 0.75 ? 0.00012 : 0
+                        let crown = 0.00028 * (1 - x * x) + hem
+                        var pos = points[i] + side * (x * 0.0026) + normal * crown
+                        if i == points.count - 1 { pos += tangent * (abs(x) * 0.0025) }
+                        let n = simd_normalize(normal + side * (x * 0.23))
+                        vertices[i * columns + j] = Vertex(point: pos, normal: n, uv: [u, arc / 0.012])
+                    }
+                }
+            }
+            let count = (points.count - 1) * (columns - 1) * 6
+            if lastCount != count {
+                lastCount = count
+                let box = BoundingBox(min: [-0.35,-0.35,-0.35], max: [0.35,0.35,0.35])
+                mesh.parts.replaceAll([.init(indexOffset: 0, indexCount: count, topology: .triangle, materialIndex: 0, bounds: box)])
+            }
+        }
     }
 
     // MARK: - 3D Antique Brushed Bronze L-Shaped Bookend & Contact Shadow
@@ -915,26 +914,5 @@ enum BookSpine3DAssets {
         }
         flush()
         return out
-    }
-
-    private static func catmullRom(
-        _ p0: SIMD3<Float>,
-        _ p1: SIMD3<Float>,
-        _ p2: SIMD3<Float>,
-        _ p3: SIMD3<Float>,
-        t: Float
-    ) -> SIMD3<Float> {
-        let t2 = t * t
-        let t3 = t2 * t
-        let c0: SIMD3<Float> = p1 * 2
-        let c1: SIMD3<Float> = (p2 - p0) * t
-        let c2a: SIMD3<Float> = p0 * 2 - p1 * 5
-        let c2b: SIMD3<Float> = p2 * 4 - p3
-        let c2: SIMD3<Float> = (c2a + c2b) * t2
-        let c3a: SIMD3<Float> = p1 * 3 - p0
-        let c3b: SIMD3<Float> = p3 - p2 * 3
-        let c3: SIMD3<Float> = (c3a + c3b) * t3
-        let sum: SIMD3<Float> = c0 + c1 + c2 + c3
-        return sum * 0.5
     }
 }

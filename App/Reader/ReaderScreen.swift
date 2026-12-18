@@ -14,6 +14,11 @@ struct ReaderScreen: View {
     @State private var reflectionPrompt: SessionReflectionModel?
     @State private var dismissAfterReflection = false
     @State private var showsSettings = false
+    @State private var inkVisible = false
+    var closeSpread: (() -> Void)? = nil
+    let onPaperChange: ((Color) -> Void)?
+    let fromSpread: Bool
+    @State private var closingBook = false
     let openingCover: UIImage?
     let settings: SettingsRootModel?
     let onOpenSettings: (() -> Void)?
@@ -23,12 +28,18 @@ struct ReaderScreen: View {
         model: ReaderModel,
         achievements: AchievementModel? = nil,
         openingCover: UIImage? = nil,
+        fromSpread: Bool = false,
+        closeSpread: (() -> Void)? = nil,
+        onPaperChange: ((Color) -> Void)? = nil,
         settings: SettingsRootModel? = nil,
         onOpenSettings: (() -> Void)? = nil,
         onReflectionSaved: @escaping () -> Void = {}
     ) {
         _model = State(initialValue: model)
         model.achievements = achievements
+        self.fromSpread = fromSpread
+        self.closeSpread = closeSpread
+        self.onPaperChange = onPaperChange
         self.openingCover = openingCover
         self.settings = settings
         self.onOpenSettings = onOpenSettings
@@ -51,7 +62,7 @@ struct ReaderScreen: View {
                 .ignoresSafeArea()
                 .transition(reduceMotion ? .identity : .opacity)
             } else {
-                readerOpeningPlaceholder
+                Group { if fromSpread { themeBackground.ignoresSafeArea() } else { readerOpeningPlaceholder } }
                     .transition(reduceMotion ? .identity : .opacity)
             }
 
@@ -61,7 +72,7 @@ struct ReaderScreen: View {
             // screen, cropped on the right, and freely draggable in scroll
             // mode. Showing the cover one beat longer hides all of it.
             if model.isPrepared, !model.hasRenderedFirstPage {
-                readerOpeningPlaceholder
+                Group { if fromSpread { themeBackground.ignoresSafeArea() } else { readerOpeningPlaceholder } }
                     .background(themeBackground.ignoresSafeArea())
                     .transition(reduceMotion ? .identity : .opacity)
             }
@@ -83,6 +94,20 @@ struct ReaderScreen: View {
                 .environment(\.colorScheme, readerColorScheme)
             }
         }
+        .overlay {
+            if fromSpread {
+                themeBackground.ignoresSafeArea()
+                    .opacity(inkVisible && !closingBook ? 0 : 1)
+                    .allowsHitTesting(false)
+                    .task(id: model.hasRenderedFirstPage) {
+                        guard model.hasRenderedFirstPage else { return }
+                        try? await Task.sleep(for: .milliseconds(65))
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.easeInOut(duration: 0.48)) { inkVisible = true }
+                    }
+            }
+        }
+        .onChange(of: themeBackground, initial: true) { _, color in onPaperChange?(color) }
         .animation(ElsepageMotion.interactive(reduceMotion: reduceMotion), value: model.showsControls)
         .animation(ElsepageMotion.moment(reduceMotion), value: model.isPrepared)
         .toolbar(.hidden, for: .navigationBar)
@@ -147,7 +172,7 @@ struct ReaderScreen: View {
             )
         }
         .sheet(item: $reflectionPrompt, onDismiss: {
-            if dismissAfterReflection { dismiss() }
+            if dismissAfterReflection { closeReader() }
         }) { reflection in
             readerSheetChrome(
                 SessionReflectionSheet(model: reflection, onSaved: { _ in onReflectionSaved() }) { evidence in
@@ -377,15 +402,24 @@ struct ReaderScreen: View {
         return onOpenSettings
     }
 
+    private func closeReader() {
+        guard fromSpread else { dismiss(); return }
+        withAnimation(.easeOut(duration: 0.16)) { closingBook = true } completion: {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) { if let closeSpread { closeSpread() } else { dismiss() } }
+        }
+    }
+
     private func finishReading() {
         Task {
             guard let summary = await model.endReadingSession(),
                   let locator = summary.session.endLocator else {
-                dismiss()
+                closeReader()
                 return
             }
             guard summary.shouldOfferReflection else {
-                dismiss()
+                closeReader()
                 return
             }
             dismissAfterReflection = true

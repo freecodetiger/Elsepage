@@ -80,6 +80,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         private var rowRightCursorX: [Int: Float] = [:]
         private var rowBookendEntities: [Int: Entity] = [:]
         private var ribbonEntity: Entity?
+        private var braid: BookSpine3DAssets.WovenRibbon?
         private var highlightMarkerEntity: Entity?
         private var highlightBobTask: Task<Void, Never>?
 
@@ -163,6 +164,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         private var detailTask: Task<Void, Never>?
         private var heldID: BookID?
         private var slot = SIMD3<Float>.zero
+        private var lastProbe: CFTimeInterval = 0
         private var pickupClock = ShelfPickupClock()
         private var phase: Float { pickupClock.phase }
         private var hand = SIMD3<Float>.zero
@@ -190,12 +192,13 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 }
                 if currentRibbonID == id {
                     ribbonEntity?.components.remove(OpacityComponent.self)
-                    ribbonEntity?.transform = Transform(translation: slot)
+                    braid?.update(transform: Transform(translation: slot), slide: 0, dt: 0)
                 }
             }
             cameraEntity.position.z = plankFrontZ + cameraDistanceFromFront
             portraitFill.isEnabled = false
             heldID = nil
+            lastProbe = 0
             pickupClock = ShelfPickupClock()
             hand = .zero
             handVelocity = .zero
@@ -228,12 +231,12 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 if pickupLink == nil {
                     host?.scrollView.setContentOffset(host?.scrollView.contentOffset ?? .zero, animated: false)
                     let link = CADisplayLink(target: self, selector: #selector(tickPickup(_:)))
-                    link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
+                    link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
                     link.add(to: .main, forMode: .common)
                     pickupLink = link
                 }
             }
-            renderPickup()
+            if rebuilt || lastTick == 0 { renderPickup() }
         }
 
         @objc private func tickPickup(_ link: CADisplayLink) {
@@ -247,8 +250,18 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             let dt = Float(min(0.04, max(0, lastTick == 0 ? link.duration : link.targetTimestamp - lastTick)))
             lastTick = link.targetTimestamp
             let returning = pickupInput.returning
+            #if DEBUG
+            if returning || phase < 1 {
+                if lastProbe > 0 && link.timestamp - lastProbe > 0.025 {
+                    print("shelf slow display interval", returning ? "return" : "pickup", (link.timestamp - lastProbe) * 1000)
+                }
+                lastProbe = link.timestamp
+            } else { lastProbe = 0 }
+            #endif
             pickupClock.advance(seconds: dt, returning: returning, reduced: reduceMotion)
             if returning && phase == 0 {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.58)
+                pickupInput.hitsBook = nil
                 let callback = pickupInput.onReturned
                 pickupInput.onReturned = nil
                 endPickup()
@@ -259,13 +272,17 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             if !returning && !reduceMotion {
                 desired = [Float(pickupInput.tilt.width), Float(pickupInput.tilt.height), Float(pickupInput.pull)]
                 if phase >= 0.6 && motion.isDeviceMotionAvailable && !motion.isDeviceMotionActive {
-                    motion.deviceMotionUpdateInterval = 1.0 / 30
+                    motion.deviceMotionUpdateInterval = 1.0 / 60
                     motion.startDeviceMotionUpdates()
                 }
                 if let g = motion.deviceMotion?.gravity {
                     if let ref = neutralGravity {
-                        desired.x += Float(max(-0.06, min(0.06, (g.x - ref.x) * 0.19)))
-                        desired.y += Float(max(-0.12, min(0.12, (g.z - ref.z) * 0.36)))
+                        let orientation = host?.window?.windowScene?.interfaceOrientation
+                        let dx = g.x - ref.x
+                        let dy = g.y - ref.y
+                        let lateral = orientation == .landscapeLeft ? -dy : (orientation == .landscapeRight ? dy : dx)
+                        desired.x = Float(tanh(lateral * 2.9)) * 0.94
+                        desired.y = Float(tanh((g.z - ref.z) * 3.1)) * 0.96
                     } else { neutralGravity = g }
                 }
             } else if motion.isDeviceMotionActive {
@@ -273,18 +290,44 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 neutralGravity = nil
             }
             // Closed-form critically damped response, independent of the display refresh rate.
-            let omega: Float = 32
+            let omega: Float = returning ? 32 : 24
             let deviation = hand - desired
             let b = handVelocity + deviation * omega
             let decay = exp(-omega * dt)
             hand = desired + (deviation + b * dt) * decay
             handVelocity = (handVelocity - b * (omega * dt)) * decay
-            renderPickup()
+            renderPickup(dt: dt)
         }
 
-        private func renderPickup() {
+        private func renderPickup(dt: Float = 0) {
             guard let id = heldID, let entity = bookEntities[id], let size = bookBoundsLocal[id] else { return }
             let screen = lastSyncedViewport
+            if pickupInput.hitsBook == nil {
+                pickupInput.hitsBook = { [weak self, weak entity] point in
+                    guard let self, let entity else { return false }
+                    let screen = self.lastSyncedViewport
+                    let focal = Float(screen.height) / (2 * tan(self.verticalFOVDegrees * .pi / 360))
+                    let ray = SIMD3<Float>(Float(point.x - screen.width / 2), Float(screen.height / 2 - point.y), -focal)
+                    let local = entity.transform.matrix.inverse
+                    let a = local * SIMD4<Float>(self.cameraEntity.position, 1)
+                    let b = local * SIMD4<Float>(ray, 0)
+                    let half = SIMD3<Float>(size.width, size.height, BookSpine3DAssets.bookDepthMeters) / 2
+                    var near: Float = 0
+                    var far = Float.infinity
+                    for k in 0..<3 {
+                        let x = a[k] - (k == 1 ? half.y : 0)
+                        if abs(b[k]) < 0.00001 {
+                            if abs(x) > half[k] { return false }
+                            continue
+                        }
+                        let lo = (-half[k] - x) / b[k]
+                        let hi = (half[k] - x) / b[k]
+                        near = max(near, min(lo, hi))
+                        far = min(far, max(lo, hi))
+                    }
+                    return near <= far
+                }
+            }
             let frame = pickupInput.frame
             let focal = Float(screen.height) / (2 * tan(verticalFOVDegrees * .pi / 360))
             let distance = max(0.20, size.height * focal / Float(frame.isEmpty ? screen.height * 0.45 : frame.height)
@@ -307,15 +350,58 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 if currentRibbonID == id { ribbonEntity?.components.remove(OpacityComponent.self) }
             }
             let pose = path.pose(at: sample, tilt: [hand.x, hand.y], pull: hand.z, reduced: reduceMotion)
-            entity.transform = Transform(scale: .one, rotation: pose.rotation, translation: pose.origin)
-            // Only pull the camera back for outer slots. A central extraction should grow
-            // in perspective while the surrounding wood stays still.
-            let extentX = (abs(slot.x) + size.width / 2) / (totalCabinetWidth / 2)
-            let extentY = (abs(slot.y + size.height / 2 - cameraEntity.position.y) + size.height / 2)
-                * focal / (Float(screen.height) * 0.5 * cameraDistanceFromFront)
-            let edge = min(1, max(0, (max(extentX, extentY) - 0.46) / 0.40))
-            let retreat = pose.cameraRetreat * edge * edge * (3 - 2 * edge)
-            cameraEntity.position.z = baseZ + retreat + (targetZ + distance - baseZ) * pose.focus
+            // Keep the cabinet projection fixed. In tight layouts fit only the held
+            // book to its requested frame by scaling about the optical centre.
+            let extraDistance = max(0, targetZ + distance - baseZ) * pose.focus
+            let range = max(0.001, baseZ - pose.origin.z)
+            let scale = range / (range + extraDistance)
+            let origin = cameraEntity.position + (pose.origin - cameraEntity.position) * scale
+            entity.transform = Transform(scale: SIMD3(repeating: scale), rotation: pose.rotation, translation: origin)
+            let time = pickupInput.opening
+            var ribbonTransform = entity.transform
+            if time > 0 || entity.findEntity(named: "turnedPaper") != nil {
+                func ease(_ x: Float) -> Float {
+                    let u = min(1, max(0, x))
+                    return u * u * (3 - 2 * u)
+                }
+                let turn = ease(time / 0.61)
+                let zoom = ease((time - 0.61) / 0.39)
+                let d = path.depth
+                let w = size.width - 0.00451
+                let read = min(0.99, max(0.01, pickupInput.fraction))
+                let pivot = SIMD3<Float>((read - 0.5) * w, 0, d / 2)
+                let rotation = simd_quatf(angle: turn * .pi, axis: [0,1,0])
+                let hinge = Transform(rotation: rotation, translation: pivot - rotation.act(pivot))
+                if let paper = entity.findEntity(named: "paper") {
+                    let moving = entity.findEntity(named: "turnedPaper") ?? paper.clone(recursive: false)
+                    if moving.parent == nil {
+                        moving.name = "turnedPaper"
+                        entity.addChild(moving)
+                    }
+                    paper.scale.x = time == 0 ? 1 : 1 - read
+                    paper.position.x = time == 0 ? 0 : w * read / 2
+                    moving.scale.x = read
+                    moving.orientation = rotation
+                    let center = SIMD3<Float>(-w * (1 - read) / 2, paper.position.y, paper.position.z)
+                    moving.position = hinge.translation + rotation.act(center)
+                    if time == 0 { moving.removeFromParent() }
+                }
+                entity.findEntity(named: "pickupDetails")?.transform = hinge
+                if let board = entity.findEntity(named: "frontBoard") {
+                    board.orientation = rotation
+                    board.position = hinge.translation + rotation.act([-size.width / 2 + 0.0011, size.height / 2, 0])
+                }
+                let fit = min(Float(screen.width) * 0.91 / (2 * d), Float(screen.height) * 0.78 / size.height)
+                let fill = max(Float(screen.width) / d, Float(screen.height) / size.height) * 1.09
+                let magnification = (fit + (fill - fit) * zoom) * range / focal
+                let factor = scale + (magnification - scale) * turn
+                let facing = simd_slerp(pose.rotation, simd_quatf(angle: .pi / 2, axis: [0,1,0]), turn)
+                let center = SIMD3<Float>(pivot.x, size.height / 2, d / 2 * (1 - zoom))
+                let aligned = cameraEntity.position - SIMD3<Float>(0,0,range) - facing.act(center * factor)
+                entity.transform = Transform(scale: SIMD3(repeating: factor), rotation: facing,
+                                             translation: origin + (aligned - origin) * turn)
+                ribbonTransform = Transform(matrix: entity.transform.matrix * hinge.matrix)
+            }
             if let shadow = bookShadowEntities[id] {
                 let slide = max(0, pose.origin.z - slot.z)
                 let remaining = max(0, 1 - slide / (plankFrontZ - slot.z + path.depth / 2))
@@ -325,18 +411,16 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                     shadow.position.z = slot.z + 0.005 + slide / 2
                 }
             }
-            if currentRibbonID == id, let ribbon = ribbonEntity {
-                let sway = reduceMotion ? 0 : sin(phase * .pi) * 0.025 - handVelocity.x * 0.002 * pose.focus
-                let lag = simd_quatf(angle: sway, axis: [1, 0, 0])
-                let pin = SIMD3<Float>(0, size.height, path.depth / 2)
-                ribbon.transform = Transform(scale: .one, rotation: pose.rotation * lag,
-                    translation: pose.origin + pose.rotation.act(pin - lag.act(pin)))
+            if currentRibbonID == id, dt > 0 || lastTick == 0 {
+                braid?.update(transform: ribbonTransform, slide: max(0, pose.origin.z - slot.z),
+                              dt: reduceMotion ? 0 : dt)
             }
             // Split the depth buffer behind the farthest rotated corner, including the dangling ribbon.
             let basis = simd_float3x3(pose.rotation)
-            let rearZ = pose.origin.z - abs(basis.columns.0.z) * (size.width / 2 + 0.01)
+            let rearOffset = -abs(basis.columns.0.z) * (size.width / 2 + 0.01)
                 + min(-0.04 * basis.columns.1.z, size.height * basis.columns.1.z)
                 - abs(basis.columns.2.z) * (path.depth / 2 + 0.028)
+            let rearZ = origin.z + rearOffset * scale
             let split = cameraEntity.position.z - (plankFrontZ + max(plankFrontZ + 0.006, rearZ)) * 0.5
             let focus = reduceMotion ? (sample == 0 ? 0 : opacity) : pose.focus
             portraitFill.isEnabled = focus > 0
@@ -463,7 +547,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             let stamps: [String] = model.bookcaseLayout.rows.flatMap { row in
                 row.compactMap { id -> String? in
                     guard let b = lookup[id] else { return nil }
-                    let prog = Int(((model.progress(for: b) ?? 0) * 20).rounded())
+                    let prog = Int(((model.progress(for: b) ?? 0) * 100).rounded())
                     let autoColor = model.automaticColorPreset(for: b).rawValue
                     let app = model.appearance(for: id)
                     let appTag = "\(app.shape.rawValue)-\(app.binding.rawValue)-\(app.color.rawValue)-\(app.font.rawValue)"
@@ -619,7 +703,15 @@ struct Bookcase3DSceneView: UIViewRepresentable {
 
         private func syncCameraToScrollOffset() {
             guard let host else { return }
-            let offsetY = host.scrollView.contentOffset.y
+            let scroll = host.scrollView
+            let raw = scroll.contentOffset.y
+            let lower = -scroll.adjustedContentInset.top
+            let upper = max(lower, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+            let edge = min(upper, max(lower, raw))
+            // UIKit already damps the drag. Ease into the visual limit gradually.
+            let limit = max(CGFloat(1), min(68, CGFloat(tierStep) * ptsPerMeter * 0.25))
+            let delta = raw - edge
+            let offsetY = edge + delta / (1 + abs(delta) / limit)
             let scrollMeters = Float(offsetY / max(1, ptsPerMeter))
             let camY = initialCameraY - scrollMeters
             cameraEntity.position.y = camY
@@ -650,6 +742,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             rowBookendEntities.removeAll()
             currentRibbonID = nil
             ribbonEntity = nil
+            braid = nil
             highlightMarkerEntity = nil
             highlightBobTask?.cancel()
             highlightBobTask = nil
@@ -665,23 +758,11 @@ struct Bookcase3DSceneView: UIViewRepresentable {
 
             // Always render at least 3 full wooden tiers so the screen is a complete study bookcase
             displayedTierCount = max(3, rows.count)
-            let totalStileHeight = topCrownHeight + Float(displayedTierCount) * tierStep + 0.16
+            let totalStileHeight = topCrownHeight + Float(displayedTierCount + 4) * tierStep
             let backZ = plankFrontZ - cabinetDepth
             let tileM = BookcasePBRTextures.woodTileMeters
 
-            // 1. Top Cabinet Crown Rail (front + shadowed underside)
-            let crownSize = SIMD3<Float>(totalCabinetWidth, topCrownHeight, cabinetDepth)
-            let crownMesh = makeMetricUVBoxMesh(size: crownSize, tileMeters: tileM)
-                ?? MeshResource.generateBox(size: crownSize)
-            let crown = ModelEntity(mesh: crownMesh, materials: [wood.plankFront])
-            crown.position = SIMD3(0, -topCrownHeight / 2, plankFrontZ - cabinetDepth / 2)
-            bookcaseEntity.addChild(crown)
-
             let undersidePlaneMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, depth: cabinetDepth)
-            let crownUnderside = ModelEntity(mesh: undersidePlaneMesh, materials: [wood.plankUnderside])
-            crownUnderside.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])
-            crownUnderside.position = SIMD3(0, -topCrownHeight - 0.0004, plankFrontZ - cabinetDepth / 2)
-            bookcaseEntity.addChild(crownUnderside)
 
             // 2. Left & Right Single Continuous Seamless Vertical-Grain Mahogany Side Stiles
             //    Built with soft chamfered inner-front edges (`2mm` bevel) so cabinet edges feel hand-rubbed, never razor-sharp.
@@ -696,7 +777,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             let leftStile = ModelEntity(mesh: leftStileMesh, materials: [wood.sideStileFront])
             leftStile.position = SIMD3(
                 -(innerWidthMeters / 2 + sideStileWidth / 2),
-                -totalStileHeight / 2,
+                2 * tierStep - topCrownHeight - totalStileHeight / 2,
                 plankFrontZ - cabinetDepth / 2 + 0.002
             )
             bookcaseEntity.addChild(leftStile)
@@ -704,7 +785,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             let rightStile = ModelEntity(mesh: rightStileMesh, materials: [wood.sideStileFront])
             rightStile.position = SIMD3(
                 innerWidthMeters / 2 + sideStileWidth / 2,
-                -totalStileHeight / 2,
+                2 * tierStep - topCrownHeight - totalStileHeight / 2,
                 plankFrontZ - cabinetDepth / 2 + 0.002
             )
             bookcaseEntity.addChild(rightStile)
@@ -719,7 +800,9 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 ?? MeshResource.generateBox(size: plankSize)
             let bookCenterZ = plankFrontZ - bookInsetFromFrontLip - BookSpine3DAssets.bookDepthMeters / 2
 
-            for rowIdx in 0..<displayedTierCount {
+            // The extra cavities cover the wider frustum at the rear wall.
+            // Only real rows participate in layout, picking and scroll extent.
+            for rowIdx in -2..<(displayedTierCount + 2) {
                 let tierTopY = -topCrownHeight - Float(rowIdx) * tierStep
                 let floorTopY = tierTopY - compartmentHeight
                 let plankCenterY = floorTopY - plankThickness / 2
@@ -756,6 +839,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 plankBottom.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])
                 plankBottom.position = SIMD3(0, floorTopY - plankThickness - 0.0003, plankFrontZ - cabinetDepth / 2 - 0.0012)
                 bookcaseEntity.addChild(plankBottom)
+                guard rowIdx >= 0 && rowIdx < displayedTierCount else { continue }
 
                 guard rows.indices.contains(rowIdx) else { continue }
                 let rowBooks = rows[rowIdx].compactMap { lookup[$0] }
@@ -825,19 +909,16 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                     bookcaseEntity.addChild(floorShadow)
                     bookShadowEntities[book.id] = floorShadow
 
-                    // Last-read book: draped 3D silk ribbon bookmark along right edge margin (zero title overlap!)
                     if book.id == lastReadID,
-                       let ribbon = BookSpine3DAssets.makeDrapedSilkRibbonEntity(
-                           bookWidth: w,
-                           bookHeight: h,
-                           plankFrontZ: plankFrontZ - thisBookZ,
-                           plankThickness: plankThickness,
-                           dark: dark
+                       let ribbon = try? BookSpine3DAssets.WovenRibbon(
+                        width: w, height: h, depth: BookSpine3DAssets.bookDepthMeters,
+                        lip: plankFrontZ - thisBookZ, progress: model.progress(for: book) ?? 0, dark: dark
                        ) {
-                        ribbon.position = SIMD3(centerX, floorTopY + 0.0003, thisBookZ)
-                        bookcaseEntity.addChild(ribbon)
+                        ribbon.entity.position = targetPosition
+                        bookcaseEntity.addChild(ribbon.entity)
                         currentRibbonID = book.id
-                        ribbonEntity = ribbon
+                        ribbonEntity = ribbon.entity
+                        braid = ribbon
                     }
 
                     // Search-located / newly imported warm ivory-gold indicator arrow perched above top crown
@@ -865,13 +946,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 }
             }
 
-            // Subtle lower skirting backboard below last shelf so bottom scroll rubber-band looks finished
-            let skirtH: Float = 0.16
-            let skirtMesh = MeshResource.generatePlane(width: innerWidthMeters + 0.004, height: skirtH)
-            let skirt = ModelEntity(mesh: skirtMesh, materials: [wood.backboard])
-            let bottomPlankY = -topCrownHeight - Float(displayedTierCount) * tierStep
-            skirt.position = SIMD3(0, bottomPlankY - skirtH / 2, backZ + 0.002)
-            bookcaseEntity.addChild(skirt)
+
         }
 
         /// Builds a crisp 6-face box mesh whose UVs are mapped directly in physical SI meters
@@ -1413,6 +1488,13 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         /// tiers are already occupied during a drag gesture.
         private func appendTemporaryDragBottomTier(tierIndex: Int, dark: Bool) {
             removeTemporaryDragBottomTier()
+            // The first decorative cavity already provides this drag target.
+            if tierIndex == displayedTierCount {
+                let marker = Entity()
+                bookcaseEntity.addChild(marker)
+                extraDragTierEntity = marker
+                return
+            }
             let wood = BookcasePBRTextures.woodMaterials(dark: dark)
             let tileM = BookcasePBRTextures.woodTileMeters
             let backZ = plankFrontZ - cabinetDepth
