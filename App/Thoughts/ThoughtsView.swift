@@ -100,7 +100,7 @@ struct ThoughtsView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(ElsepageColor.accent)
+                        .foregroundStyle(.primary)
                         .frame(width: ElsepageSpacing.touchTarget, height: ElsepageSpacing.touchTarget)
                         .contentShape(Circle())
                 }
@@ -121,7 +121,7 @@ struct ThoughtsView: View {
                 } label: {
                     Image(systemName: grouping == .timeline ? "calendar" : "books.vertical")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(ElsepageColor.accent)
+                        .foregroundStyle(.primary)
                         .frame(width: ElsepageSpacing.touchTarget, height: ElsepageSpacing.touchTarget)
                         .contentShape(Circle())
                 }

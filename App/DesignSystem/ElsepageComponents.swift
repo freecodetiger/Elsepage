@@ -496,7 +496,7 @@ struct ElsepageFloatingGlassButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(ElsepageColor.accent)
+                .foregroundStyle(.primary)
                 .frame(width: ElsepageSpacing.touchTarget, height: ElsepageSpacing.touchTarget)
                 .contentShape(Circle())
         }

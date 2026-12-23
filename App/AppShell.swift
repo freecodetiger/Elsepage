@@ -357,8 +357,8 @@ private final class ElsepageSplitBarHost: UIView {
             item.accessibilityIdentifier = "elsepage-tab-\(index)"
             return item
         }
-        tabBar.tintColor = UIColor(Color.elsepageInteractive)
-        tabBar.unselectedItemTintColor = UIColor(Color.elsepageTextSecondary)
+        tabBar.tintColor = .label
+        tabBar.unselectedItemTintColor = .secondaryLabel
     }
 
     @objc private func composeTapped() {
@@ -380,14 +380,17 @@ private final class ElsepageSplitBarHost: UIView {
     private func applyComposeAppearance() {
         guard var configuration = composeButton.configuration else { return }
         // Liquid Glass ignores `baseForegroundColor` for symbol images, so the
-        // delete target carries its own tint.
-        let iconTint = isDeleteTarget
-            ? UIColor(Color.elsepageDanger)
-            : UIColor(Color.elsepageInteractive)
-        configuration.image = (isDeleteTarget
-            ? UIImage(systemName: "trash")
-            : UIImage(systemName: "plus"))?.withTintColor(iconTint, renderingMode: .alwaysOriginal)
-        configuration.baseForegroundColor = iconTint
+        // delete target carries its own tint while the normal "+" stays neutral.
+        if isDeleteTarget {
+            let danger = UIColor(Color.elsepageDanger)
+            configuration.image = UIImage(systemName: "trash")?.withTintColor(danger, renderingMode: .alwaysOriginal)
+            configuration.baseForegroundColor = danger
+            composeButton.tintColor = danger
+        } else {
+            configuration.image = UIImage(systemName: "plus")
+            configuration.baseForegroundColor = .label
+            composeButton.tintColor = .label
+        }
         composeButton.configuration = configuration
         composeButton.accessibilityLabel = isDeleteTarget ? "删除正在拖动的书" : "导入 EPUB"
     }
@@ -485,7 +488,7 @@ private struct ElsepageMaterialTabBar: View {
                 Button(action: onImport) {
                     Image(systemName: isDeleteTarget ? "trash" : "plus")
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(isDeleteTarget ? ElsepageColor.danger : ElsepageColor.accent)
+                        .foregroundStyle(isDeleteTarget ? ElsepageColor.danger : Color.primary)
                         .frame(width: 56, height: 56)
                         .contentShape(Circle())
                 }
@@ -517,12 +520,12 @@ private struct ElsepageMaterialTabBar: View {
         } label: {
             Image(systemName: isSelected ? tab.selectedSymbol : tab.symbol)
                 .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(isSelected ? Color.elsepageInteractive : Color.elsepageTextSecondary)
+                .foregroundStyle(isSelected ? Color.primary : Color.elsepageTextSecondary)
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .background {
                     if isSelected {
                         Capsule()
-                            .fill(Color.elsepageAccentSoft)
+                            .fill(Color.primary.opacity(0.08))
                             .frame(width: 52, height: 36)
                     }
                 }

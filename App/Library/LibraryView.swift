@@ -334,7 +334,7 @@ struct LibraryView: View {
                                     Image(systemName: "arrow.right")
                                         .font(.caption2.weight(.medium))
                                 }
-                                .foregroundStyle(ElsepageColor.accent)
+                                .foregroundStyle(.primary)
                                 .padding(.horizontal, 16)
                                 .frame(minHeight: ElsepageSpacing.touchTarget)
                                 .elsepageFloatingGlass(Capsule())
@@ -625,7 +625,7 @@ struct LibraryView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(ElsepageColor.accent)
+                        .foregroundStyle(.primary)
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
                 }
@@ -673,7 +673,7 @@ struct LibraryView: View {
                         } label: {
                             Image(systemName: "ellipsis")
                                 .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(ElsepageColor.accent)
+                                .foregroundStyle(.primary)
                                 .frame(width: 44, height: 44)
                                 .contentShape(Circle())
                         }
