@@ -7,7 +7,6 @@ import Persistence
 import ReaderAgent
 import ReadingSessionCore
 import ReflectionCore
-import SpeechCore
 import UIKit
 
 /// Device-side business adapter. HTTP transport knows no ReadLoop concepts.
@@ -26,52 +25,117 @@ final class DebugLoop {
     private var sequence = 0
     private var operations: [String: [String: Any]] = [:]
     private var actionTexts: [String: String] = [:]
-    private let audioStore = AudioFileStore.live()
+    private enum ListenerPhase: String {
+        case stopped, starting, ready, waiting, failed
+    }
 
-    /// Saved voice clips, newest first. Drafts, staging and trash live in
-    /// dot-directories, so a plain listing of the root already excludes them.
-    private func savedAudioFileNames() -> [String] {
-        let keys: [URLResourceKey] = [.contentModificationDateKey]
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: audioStore.rootDirectory,
-            includingPropertiesForKeys: keys,
-            options: [.skipsHiddenFiles]
-        ) else { return [] }
-        return entries
-            .filter { $0.pathExtension.lowercased() == "m4a" }
-            .sorted { lhs, rhs in
-                let left = (try? lhs.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
-                let right = (try? rhs.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
-                return left > right
+    private var userStopped = false
+    private var listenerPhase: ListenerPhase = .stopped
+    private var listenerRestarts = 0
+    private var retryTask: Task<Void, Never>?
+    private var observersInstalled = false
+
+    private func installLifecycleObserversIfNeeded() {
+        guard !observersInstalled else { return }
+        observersInstalled = true
+        let center = NotificationCenter.default
+        for name in [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.recoverIfNeeded() }
             }
-            .map(\.lastPathComponent)
+        }
     }
 
     func start() {
-        guard server == nil else { return }
-        runID = UUID().uuidString
-        sequence = 0
-        let service = DebugHTTPServer() { [weak self] method, path, body in
+        installLifecycleObserversIfNeeded()
+        userStopped = false
+        guard server == nil else {
+            if listenerPhase == .waiting || listenerPhase == .failed || listenerPhase == .stopped {
+                restartTransport()
+            }
+            return
+        }
+        startTransport()
+    }
+
+    private func startTransport() {
+        retryTask?.cancel()
+        retryTask = nil
+        let service = DebugHTTPServer { [weak self] method, path, body in
             guard let self else { return (503, Data()) }
             return await self.handle(method, path, body)
         }
-        service.onStateChange = { [weak self] ready, detail in
-            guard let self else { return }
-            self.isRunning = ready
-            self.message = detail
-            if !ready { self.stop(); self.message = detail }
+        service.onStateChange = { [weak self, weak service] state in
+            guard let self, let service, self.server === service else { return }
+            switch state {
+            case .ready(let detail):
+                self.isRunning = true
+                self.listenerPhase = .ready
+                self.message = detail
+            case .waiting(let detail):
+                self.isRunning = false
+                self.listenerPhase = .waiting
+                self.message = detail
+            case .failed(let detail):
+                self.server?.stop()
+                self.server = nil
+                self.isRunning = false
+                self.listenerPhase = .failed
+                self.message = detail
+                self.scheduleRetryIfActive()
+            }
         }
         do {
             try service.start()
             server = service
-            isRunning = true
-            message = "USB: 127.0.0.1:18765（等待客户端连接）"
-        } catch { message = "启动失败：\(error.localizedDescription)" }
+            listenerPhase = .starting
+            message = "USB: 127.0.0.1:18765（启动中）"
+        } catch {
+            listenerPhase = .failed
+            message = "启动失败：\(error.localizedDescription)"
+            scheduleRetryIfActive()
+        }
+    }
+
+    /// Rebuilds only the HTTP listener after iOS reclaims it across lock/background,
+    /// preserving in-memory Perf samples, isolated test sessions, and event history.
+    private func restartTransport() {
+        guard !userStopped else { return }
+        server?.stop()
+        server = nil
+        listenerPhase = .stopped
+        listenerRestarts += 1
+        startTransport()
+    }
+
+    private func recoverIfNeeded() {
+        guard !userStopped else { return }
+        // Do not churn a listener that is already ready or mid-startup on cold launch.
+        if server == nil || listenerPhase == .waiting || listenerPhase == .failed || listenerPhase == .stopped {
+            restartTransport()
+        }
+    }
+
+    private func scheduleRetryIfActive() {
+        guard !userStopped, UIApplication.shared.applicationState == .active else { return }
+        retryTask?.cancel()
+        retryTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            guard let self, !self.userStopped,
+                  UIApplication.shared.applicationState == .active,
+                  self.server == nil else { return }
+            self.listenerRestarts += 1
+            self.startTransport()
+        }
     }
 
     func stop() {
+        userStopped = true
+        retryTask?.cancel()
+        retryTask = nil
         server?.stop()
         server = nil
+        listenerPhase = .stopped
         generation = UUID()
         environment = nil
         model = nil
@@ -151,8 +215,9 @@ final class DebugLoop {
             return reply(200, ["protocolVersion": 1, "authentication": "none-usb-loopback", "instrumentationVersion": 10,
                                "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
                                "runID": runID, "busy": busy, "environment": "isolated-memory-grdb",
-                               "actions": ["reflection.submit", "speech.transcribe"],
-                               "scope": "reflection-save, speech-file-transcription, ui-screenshot; no gesture automation"])
+                               "listenerState": listenerPhase.rawValue, "listenerRestarts": listenerRestarts,
+                               "actions": ["reflection.submit"],
+                               "scope": "perf, ui-screenshot, reflection-save; no gesture automation"])
         }
         if method == "GET", path == "/perf" { return reply(200, ["report": Perf.shared.report]) }
         if method == "POST", path == "/perf/reset" {
@@ -168,86 +233,6 @@ final class DebugLoop {
                 return reply(500, ["error": "screenshot_failed"])
             }
             return reply(200, shot)
-        }
-        if method == "GET", path == "/audio" {
-            return reply(200, ["root": audioStore.rootDirectory.lastPathComponent,
-                               "files": savedAudioFileNames()])
-        }
-        if method == "POST", path == "/transcribe" {
-            guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
-                return reply(400, ["error": "invalid_body"])
-            }
-            let requested = object["file"] as? String
-            let strings = (object["contextualStrings"] as? [String]) ?? []
-            guard strings.count <= SpeechRecognitionConfiguration.maximumContextualStrings else {
-                return reply(400, ["error": "invalid_contextual_strings"])
-            }
-
-            // Two ways in. Uploading the clip keeps measurement audio entirely out
-            // of the app: it lands in the system temp directory and is removed on
-            // the way out, so it can never reach the audio library or the user's
-            // recordings. Naming an existing file is for re-running something the
-            // app already holds.
-            var temporaryURL: URL?
-            defer { if let temporaryURL { try? FileManager.default.removeItem(at: temporaryURL) } }
-            let file: String
-            let url: URL
-            if let encoded = object["audioBase64"] as? String, !encoded.isEmpty {
-                guard let data = Data(base64Encoded: encoded), !data.isEmpty else {
-                    return reply(400, ["error": "invalid_audio_base64"])
-                }
-                let temporary = FileManager.default.temporaryDirectory
-                    .appendingPathComponent(UUID().uuidString.lowercased())
-                    .appendingPathExtension("m4a")
-                do { try data.write(to: temporary) } catch {
-                    return reply(500, ["error": "audio_write_failed"])
-                }
-                temporaryURL = temporary
-                file = object["fileName"] as? String ?? temporary.lastPathComponent
-                url = temporary
-            } else {
-                guard let name = requested.flatMap({ $0.isEmpty ? nil : $0 }) ?? savedAudioFileNames().first else {
-                    return reply(404, ["error": "no_audio_file"])
-                }
-                // The name arrives over the wire. `AudioFileStore.url(for:)` is the
-                // store's own safe resolver, so a name that escapes the directory
-                // throws here instead of being joined onto a path.
-                guard audioStore.fileExists(named: name), let resolved = try? audioStore.url(for: name) else {
-                    return reply(404, ["error": "unknown_audio_file"])
-                }
-                file = name
-                url = resolved
-            }
-
-            // Omitting the field must leave the app's own default in place, not
-            // assert one. Hardcoding `?? false` here silently made every
-            // unflagged measurement run report the server configuration while
-            // the shipping app had already moved on-device — the measurement
-            // would have been of something that no longer ships.
-            var configuration = SpeechRecognitionConfiguration(
-                localeIdentifier: object["localeIdentifier"] as? String
-                    ?? SpeechRecognitionConfiguration.defaultLocaleIdentifier,
-                contextualStrings: strings
-            )
-            if let forced = object["requiresOnDeviceRecognition"] as? Bool {
-                configuration.requiresOnDeviceRecognition = forced
-            }
-            emit("transcribe.started", action: "speech.transcribe")
-            do {
-                let transcript = try await FileTranscriptionService().transcribe(url, configuration: configuration)
-                emit("transcribe.completed", action: "speech.transcribe")
-                return reply(200, [
-                    "file": file,
-                    "transcript": transcript,
-                    "characterCount": transcript.count,
-                    "localeIdentifier": configuration.localeIdentifier,
-                    "contextualStrings": configuration.contextualStrings,
-                    "requiresOnDeviceRecognition": configuration.requiresOnDeviceRecognition
-                ])
-            } catch {
-                emit("transcribe.failed", action: "speech.transcribe")
-                return reply(500, ["error": "transcription_failed", "detail": error.localizedDescription])
-            }
         }
         if method == "GET", path == "/events" {
             let raw = url.queryItems?.first(where: { $0.name == "after" })?.value ?? "0"

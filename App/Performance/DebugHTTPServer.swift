@@ -8,6 +8,12 @@ import Network
 final class DebugHTTPServer {
     typealias Handler = @MainActor (String, String, Data) async -> (Int, Data)
 
+    enum ListenerState: Equatable {
+        case ready(String)
+        case waiting(String)
+        case failed(String)
+    }
+
     private final class Client {
         let connection: NWConnection
         var bytes = Data()
@@ -19,13 +25,10 @@ final class DebugHTTPServer {
     }
 
     private let handler: Handler
-    var onStateChange: (@MainActor (Bool, String) -> Void)?
+    var onStateChange: (@MainActor (ListenerState) -> Void)?
     private var listener: NWListener?
     private var clients: [UUID: Client] = [:]
-    /// Sized for base64 audio on the measurement route: a couple of minutes of
-    /// AAC is a few hundred KB, and the envelope adds a third. This is a
-    /// loopback-only, USB-only DEBUG service, so the bound costs nothing here.
-    private let maximumBody = 8 * 1024 * 1024
+    private let maximumBody = 64 * 1024
     private let maximumHeaders = 16 * 1024
 
     init(handler: @escaping Handler) {
@@ -35,6 +38,7 @@ final class DebugHTTPServer {
     func start() throws {
         guard listener == nil else { return }
         let parameters = NWParameters.tcp
+        parameters.allowLocalEndpointReuse = true
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: 18765)
         let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] connection in
@@ -45,10 +49,12 @@ final class DebugHTTPServer {
                 guard let self, let listener, self.listener === listener else { return }
                 switch state {
                 case .ready:
-                    self.onStateChange?(true, "USB: 127.0.0.1:18765")
+                    self.onStateChange?(.ready("USB: 127.0.0.1:18765"))
+                case .waiting(let error):
+                    self.onStateChange?(.waiting("等待监听：\(error.localizedDescription)"))
                 case .failed(let error):
                     self.stop()
-                    self.onStateChange?(false, "监听失败：\(error.localizedDescription)")
+                    self.onStateChange?(.failed("监听失败：\(error.localizedDescription)"))
                 default:
                     break
                 }
@@ -153,6 +159,10 @@ final class DebugHTTPServer {
         guard client.bytes.count == expected else { return reject(400) }
         let body = Data(client.bytes[end.upperBound..<expected])
         client.responding = true
+        // Stop the receive timeout once the complete request has arrived so
+        // slower handlers (for example window screenshots) are not closed mid-response.
+        client.timeout?.cancel()
+        client.timeout = nil
         client.request = Task { [weak self] in
             guard let self else { return }
             let (status, result) = await self.handler(method, path, body)
@@ -169,7 +179,8 @@ final class DebugHTTPServer {
         let reasons = [200: "OK", 202: "Accepted", 400: "Bad Request", 401: "Unauthorized",
                        404: "Not Found", 405: "Method Not Allowed", 409: "Conflict",
                        411: "Length Required", 413: "Content Too Large",
-                       431: "Request Header Fields Too Large", 500: "Internal Server Error"]
+                       431: "Request Header Fields Too Large", 500: "Internal Server Error",
+                       503: "Service Unavailable"]
         let header = "HTTP/1.1 \(code) \(reasons[code] ?? "Response")\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         var response = Data(header.utf8)
         response.append(body)

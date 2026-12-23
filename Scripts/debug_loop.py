@@ -7,11 +7,14 @@ import json
 import shutil
 import socket
 import subprocess
-from pathlib import Path
+import tempfile
 import time
 import urllib.error
 import urllib.request
 import uuid
+from pathlib import Path
+
+IPROXY_LOG_PATH = Path(tempfile.gettempdir()) / "readloop-iproxy.log"
 
 
 class Client:
@@ -38,6 +41,14 @@ class Client:
         return action_id, result
 
 
+def last_iproxy_error(log_path=IPROXY_LOG_PATH):
+    try:
+        lines = [line.strip() for line in Path(log_path).read_text(errors="replace").splitlines() if line.strip()]
+    except OSError:
+        return None
+    return lines[-1] if lines else None
+
+
 def forward_usb(udid=None):
     """Reuse a live localhost forward; restart on the next invocation if it exited."""
     try:
@@ -54,12 +65,23 @@ def forward_usb(udid=None):
         udid = devices[0]
     elif udid not in devices:
         raise RuntimeError("Selected USB device is not connected")
-    subprocess.Popen(["iproxy", "-u", udid, "18765:18765"],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+    stderr_target = subprocess.DEVNULL
+    log_handle = None
+    try:
+        log_handle = open(IPROXY_LOG_PATH, "wb")
+        stderr_target = log_handle
+    except OSError:
+        pass
+    try:
+        subprocess.Popen(["iproxy", "-u", udid, "18765:18765"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=stderr_target, start_new_session=True)
+    finally:
+        if log_handle is not None:
+            log_handle.close()
 
 
-def wait_ready(client, seconds):
+def wait_ready(client, seconds, iproxy_log_path=IPROXY_LOG_PATH):
     deadline = time.monotonic() + seconds
     last_error = "App unavailable"
     while True:
@@ -75,7 +97,12 @@ def wait_ready(client, seconds):
         except (OSError, ValueError) as error:
             last_error = str(error)
         if time.monotonic() >= deadline:
-            raise RuntimeError("Keep the DEBUG app open on the USB device: " + last_error)
+            detail = last_error
+            if iproxy_log_path:
+                iproxy_error = last_iproxy_error(iproxy_log_path)
+                if iproxy_error:
+                    detail = "%s (iproxy: %s)" % (last_error, iproxy_error)
+            raise RuntimeError("Keep the DEBUG app open on the USB device: " + detail)
         time.sleep(0.3)
 
 
@@ -107,129 +134,6 @@ def run_screenshot(client, directory, scale):
     path.write_bytes(raw)
     return {"scale": payload.get("scale"), "width": payload.get("width"),
             "height": payload.get("height"), "bytes": len(raw), "path": str(path)}
-
-
-def normalize_text(text):
-    """Case and whitespace are presentation, not recognition. Everything else —
-    punctuation included — is kept, so a dropped or invented mark still counts."""
-    return " ".join(text.split()).lower()
-
-
-def character_error_rate(reference, hypothesis):
-    """Levenshtein distance over characters, divided by the reference length.
-
-    Characters rather than words because the failure being measured is a
-    Latin-script term coming back as Chinese homophones: a word-level metric
-    would score that mangling and a whole misheard clause as the same one error.
-    """
-    reference = normalize_text(reference)
-    hypothesis = normalize_text(hypothesis)
-    if not reference:
-        return 0.0 if not hypothesis else 1.0
-    previous = list(range(len(hypothesis) + 1))
-    for i, ref_char in enumerate(reference, start=1):
-        current = [i]
-        for j, hyp_char in enumerate(hypothesis, start=1):
-            current.append(min(
-                previous[j] + 1,
-                current[j - 1] + 1,
-                previous[j - 1] + (ref_char != hyp_char),
-            ))
-        previous = current
-    return previous[-1] / len(reference)
-
-
-# Must track `SpeechRecognitionConfiguration` in Sources/SpeechCore. The device
-# silently trims, dedupes and caps the list, so a request that breaks these rules
-# comes back different — which below would be misread as a device fault.
-MAX_CONTEXTUAL_STRINGS = 100
-MAX_CONTEXTUAL_STRING_LENGTH = 40
-
-
-def validate_contextual_strings(contextual_strings):
-    """Rejects a request the device is documented to alter, naming the entry at
-    fault. Without this, a client-side mistake surfaces as 'the device was biased
-    with something else', which sends the investigation to the wrong side."""
-    for phrase in contextual_strings:
-        check(len(phrase) <= MAX_CONTEXTUAL_STRING_LENGTH,
-              "Contextual string %r exceeds %d characters, so the device drops it; "
-              "shorten it or remove it" % (phrase, MAX_CONTEXTUAL_STRING_LENGTH))
-    lowered = [phrase.lower() for phrase in contextual_strings]
-    check(len(set(lowered)) == len(lowered),
-          "Contextual strings repeat an entry (case-insensitively), and the device collapses it: %r"
-          % contextual_strings)
-    check(len(contextual_strings) <= MAX_CONTEXTUAL_STRINGS,
-          "More than %d contextual strings; the device keeps only the first %d"
-          % (MAX_CONTEXTUAL_STRINGS, MAX_CONTEXTUAL_STRINGS))
-
-
-def run_transcribe(client, directory, reference_path, contextual_strings, requires_on_device=None):
-    """Re-recognises unchanged clips, so a configuration change can be attributed
-    to the configuration instead of to the speaker saying it differently.
-
-    The assertions cover the mechanism: every clip returned a transcript, and the
-    settings the device echoed back are the ones that were sent — that echo is the
-    only end-to-end proof the configuration reached the recognizer. The error
-    rates are reported, not asserted; no quality bar has been established yet, and
-    inventing one would turn a measurement back into a guess.
-    """
-    manifest = json.loads(Path(reference_path).read_text())
-    clips = manifest.get("clips") or []
-    check(clips, "Reference manifest has no clips")
-    requested_strings = [s.strip() for s in contextual_strings if s.strip()]
-    validate_contextual_strings(requested_strings)
-    requested = set(requested_strings)
-
-    results = []
-    for clip in clips:
-        label = clip.get("file") or clip.get("path") or "?"
-        payload = {"contextualStrings": contextual_strings}
-        # None leaves the device's own default in place, so the shipped
-        # configuration is what gets measured unless a mode is forced.
-        if requires_on_device is not None:
-            payload["requiresOnDeviceRecognition"] = requires_on_device
-        if clip.get("localeIdentifier"):
-            payload["localeIdentifier"] = clip["localeIdentifier"]
-        if clip.get("path"):
-            # Uploading keeps the clip out of the app entirely: the device writes
-            # it to its temp directory and deletes it, so no recording and no
-            # database row is created for a measurement.
-            source = Path(clip["path"])
-            if not source.is_absolute():
-                source = Path(reference_path).parent / source
-            check(source.is_file(), "Clip %s not found at %s" % (label, source))
-            payload["audioBase64"] = base64.b64encode(source.read_bytes()).decode()
-            payload["fileName"] = label
-        else:
-            payload["file"] = label
-        # A minute of audio plus a server round trip does not fit the 12s default.
-        response = client.request("POST", "/transcribe", payload, timeout=90)
-        check(isinstance(response, dict), "Transcribe response is not an object")
-        transcript = response.get("transcript", "")
-        check(transcript.strip(), "Clip %s produced no transcript" % label)
-        echoed = {s.strip() for s in response.get("contextualStrings", [])}
-        # The device trims, dedupes and caps, so compare as sets rather than
-        # sequences; a dropped field is the failure this catches.
-        check(echoed == requested,
-              "Clip %s was biased with %r, not the requested %r" % (label, echoed, requested))
-        results.append({
-            "file": response.get("file", label),
-            "note": clip.get("note", ""),
-            "reference": clip["reference"],
-            "transcript": transcript,
-            "character_error_rate": round(character_error_rate(clip["reference"], transcript), 4),
-            "matched": normalize_text(clip["reference"]) == normalize_text(transcript),
-        })
-
-    (directory / "transcripts.json").write_text(json.dumps(results, ensure_ascii=False, indent=2))
-    return {
-        "contextualStrings": contextual_strings,
-        "requiresOnDeviceRecognition": requires_on_device,
-        "results": results,
-        "mean_character_error_rate": round(sum(r["character_error_rate"] for r in results) / len(results), 4),
-        "exact_matches": sum(1 for r in results if r["matched"]),
-        "clip_count": len(results),
-    }
 
 
 def run_save(client, evidence):
@@ -268,32 +172,34 @@ def run_save(client, evidence):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["status", "perf", "save", "screenshot", "transcribe"])
+    parser.add_argument("command", choices=["status", "perf", "perf-reset", "events", "save", "screenshot"])
     parser.add_argument("--base", default="http://127.0.0.1:18765")
     parser.add_argument("--output", type=Path, default=Path("/tmp/readloop-debug-runs"))
     parser.add_argument("--udid", help="Device to use when creating a new USB forward")
     parser.add_argument("--wait", type=float, default=15, help="Startup retry window in seconds")
     parser.add_argument("--scale", type=int, choices=[1, 2, 3], default=2,
                         help="Screenshot scale: 1 is point geometry, 3 is device pixels")
-    parser.add_argument("--reference", type=Path,
-                        help="transcribe: JSON manifest of clip file names and their spoken reference text")
-    parser.add_argument("--contextual-strings", default="",
-                        help="transcribe: comma-separated phrases to bias recognition toward")
-    parser.add_argument("--requires-on-device", choices=["true", "false"], default=None,
-                        help="transcribe: force on-device recognition on or off; omit to use the app's default")
+    parser.add_argument("--after", type=int, default=0,
+                        help="events: return only events after this sequence number")
     args = parser.parse_args()
-    if args.command == "transcribe" and not args.reference:
-        parser.exit(2, "transcribe needs --reference <clips.json>\n")
-    contextual_strings = [s.strip() for s in args.contextual_strings.split(",") if s.strip()]
+    if args.after < 0:
+        parser.exit(2, "--after must be >= 0\n")
     client = Client(args.base)
+    using_local_usb = args.base.rstrip("/") == "http://127.0.0.1:18765"
     try:
-        if args.base.rstrip("/") == "http://127.0.0.1:18765":
+        if using_local_usb:
             forward_usb(args.udid)
-        wait_ready(client, args.wait)
+        wait_ready(client, args.wait, iproxy_log_path=IPROXY_LOG_PATH if using_local_usb else None)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         parser.exit(1, "Connection failed: " + str(error) + "\n")
     if args.command in ("status", "perf"):
         print(json.dumps(client.request("GET", "/" + args.command), ensure_ascii=False, indent=2))
+        return
+    if args.command == "perf-reset":
+        print(json.dumps(client.request("POST", "/perf/reset", {}), ensure_ascii=False, indent=2))
+        return
+    if args.command == "events":
+        print(json.dumps(client.request("GET", "/events?after=%d" % args.after), ensure_ascii=False, indent=2))
         return
     directory = args.output / str(uuid.uuid4())
     directory.mkdir(parents=True)
@@ -304,11 +210,6 @@ def main():
         check(evidence["status"]["protocolVersion"] == 1, "Unsupported protocol")
         if args.command == "save":
             run_save(client, evidence)
-        elif args.command == "transcribe":
-            forced = None if args.requires_on_device is None else args.requires_on_device == "true"
-            evidence["transcription"] = run_transcribe(
-                client, directory, args.reference, contextual_strings,
-                requires_on_device=forced)
         else:
             evidence["screenshot"] = run_screenshot(client, directory, args.scale)
         evidence["verdict"] = "PASS"
@@ -326,17 +227,6 @@ def main():
         if args.command == "save":
             events = evidence.get("save_events", {}).get("events", []) + evidence.get("latest_events", {}).get("events", [])
             (directory / "events.jsonl").write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events))
-    summary = evidence.get("transcription")
-    if summary:
-        # The comparison is the deliverable here, not the directory path.
-        for result in summary["results"]:
-            print("%s  CER %.3f  %s%s" % ("=" if result["matched"] else " ", result["character_error_rate"],
-                                          result["file"], " (%s)" % result["note"] if result["note"] else ""))
-            print("    ref: " + result["reference"])
-            print("    got: " + result["transcript"])
-        print("mean CER %.3f over %d clips, %d exact" % (summary["mean_character_error_rate"],
-                                                         summary["clip_count"], summary["exact_matches"]))
-        print("bias: " + (", ".join(summary["contextualStrings"]) or "(none)"))
     print(evidence["verdict"], evidence.get("screenshot", {}).get("path") or directory)
     raise SystemExit(code)
 

@@ -13,7 +13,7 @@
 | 数据库磁盘重启恢复 | 未覆盖；内存数据库重读不能证明磁盘耐久性 |
 | 全链路因果观测 | 部分：动作关联和结果快照已有，缺通用事务、Provider、后台任务事件 |
 | UI 像素采集 | `GET /screenshot` 可随时拍下 App 自身窗口；拍的是当前画面，不能自己切页面 |
-| 语音文件重转写 | `GET /audio` 列出已保存音频，`POST /transcribe` 按指定配置重跑识别。**机制**已断言（非空转写、设备回显的配置与请求一致）；准确率数字是**报告而非断言**——尚无可确立的门槛。设备侧未验证，见 `docs/testing/voice/2026-10-09-transcription-measurement.md` |
+| 语音文件重转写（已退役） | 2026-10-09 实验已结案（PRD §21.14 / §21.15），2026-12-23 移除 `GET /audio`、`POST /transcribe` 及 `debug_loop.py transcribe` |
 | 3D 取书与归架 | 包测试检查轨迹、右脊、极限倾斜、中断归位、书签出带位置、连续性与重力回正。HTTP 不驱动 RealityKit 手势，设备检查见下方取书场景。 |
 | UI 手势、真实帧率 | 未自动化，需真机手测/专用工具 |
 | 书架的横滑与纵向滚动 | XCUITest 检查横滑选书、点击进入阅读、两个区段随短拖同距移动、反向返回和跳转按钮，待设备运行。真机检查停在中间时书架和网格按顺序相邻、从网格接着滚回书架、短快滑的系统惯性、减弱动态效果下的跳转，以及网格长按拖动。可用 `screenshot` 检查中间位置和左右书底接触影，滚动帧率需设备性能测量 |
@@ -45,9 +45,6 @@
 | `Scripts/test_debug_loop.py` | 执行器裁决与连接管理测试 |
 | `Tests/ReadLoopCoreTests/ReflectionTestEnvironmentTests.swift` | fixture、数据库与保存服务验证 |
 | `App/Performance/Perf.swift` | 交互性能采集；诊断页与 HTTP 共用 |
-| `Sources/SpeechCore/SpeechRecognitionConfiguration.swift` | 识别设置的单一来源（locale / contextualStrings / taskHint / 端上开关）；活跃路径与测量路径共用 |
-| `Sources/SpeechCore/FileTranscriptionService.swift` | 文件重转写，`speech.transcribe` 的核心 |
-| `docs/testing/voice/2026-10-09-transcription-measurement.md` | 五段固定素材与两轮对比协议 |
 
 ## 已实现
 
@@ -68,6 +65,8 @@
 ```sh
 python3 Scripts/debug_loop.py status
 python3 Scripts/debug_loop.py perf
+python3 Scripts/debug_loop.py perf-reset
+python3 Scripts/debug_loop.py events --after 0
 python3 Scripts/debug_loop.py save
 python3 Scripts/debug_loop.py screenshot --scale 2
 ```
@@ -84,8 +83,9 @@ Xcode 覆盖安装并启动后服务自动恢复；仅安装而未启动、App �
 
 | 方法/路径 | 行为 |
 |---|---|
-| GET /status | protocolVersion、instrumentationVersion、build、runID、busy、能力列表 |
+| GET /status | protocolVersion、instrumentationVersion、build、runID、busy、listenerState、listenerRestarts、能力列表 |
 | GET /perf | 当前 App 的性能报告文本 |
+| POST /perf/reset | 清空内存性能采样与事件 |
 | GET /screenshot?scale=1\|2\|3 | App 自身窗口的 PNG（base64，`scale` 默认 2，sRGB 8-bit）。拍的是 App 窗口，不含状态栏等系统合成层；scale 超出 1–3 返回 400 |
 | POST /session `{}` | 重建独立测试环境；操作执行期间返回 409 |
 | GET /snapshot | 测试模型与数据库真值；执行中/读取期间状态变化返回 409 |
@@ -93,14 +93,14 @@ Xcode 覆盖安装并启动后服务自动恢复；仅安装而未启动、App �
 | GET /actions/{id} | running / completed / rejected；相同 ID 不重复执行，不同内容重用 ID 返回 409 |
 | GET /events?after=N | 带 runID、actionID、递增 seq 的事件；检查 firstSequence 判断有无截断 |
 
-新 session 清空动作及事件，runID 改变；事件最多保留 1000 条，动作最多 100 个。HTTP 最大正文 64KB，连接最多 8 个，单连接 10 秒超时。一请求一连接，不支持 chunked。操作与模型修改在 MainActor，业务异步数据库保持原实现。
+新 session 清空动作及事件，runID 改变；事件最多保留 1000 条，动作最多 100 个。HTTP 最大正文 64KB，连接最多 8 个，单连接读取超时 10 秒（完整请求收到后取消读取超时，避免误杀截图等慢请求）。一请求一连接，不支持 chunked。操作与模型修改在 MainActor，业务异步数据库保持原实现。`NWListener` 开启端口复用，非手动停止时在返回前台或活跃态后自动仅重建传输层（保留 `Perf` 与测试会话/事件）。
 
 `reflection.save.returned` 表示真实模型保存方法成功返回，不能单独冒充数据库事务探针；脚本额外从 GRDB 重读证明数据持久化。内存数据库能验证事务与重读，不能证明 App 重启后磁盘恢复。
 
 ## 验证证据与边界
 
 - `swift test`：349 Swift Testing + 26 XCTest 通过。新测试验证真实 GRDB 保存、来源证据、幂等重试、环境隔离和空白拒绝。
-- `python3 -m unittest discover -s Scripts -p test_debug_loop.py`：7 个执行器/连接管理测试通过，包含“页面成功但数据库文本错误”必须 FAIL、以及“HTTP 200 但载荷不是真 PNG”必须 FAIL（缺 png 字段 / 非法 base64 / base64 解出的不是 PNG 三种都覆盖）。
+- `python3 -m unittest discover -s Scripts -p test_debug_loop.py`：9 个执行器/连接管理测试通过，包含“页面成功但数据库文本错误”必须 FAIL、“HTTP 200 但载荷不是真 PNG”必须 FAIL、`perf-reset` / `events` CLI 路由验证，以及 `wait_ready` 透出 `iproxy` stderr 错误诊断。
 - `xcodegen generate` 已完成；它只生成工程，不是构建。
 - 2026-09-12：用户构建安装后，已在 iPhone 上运行 `save` 并 PASS；无令牌自启动版本也通过，protocolVersion=1、instrumentationVersion=5。保存、重试与空白拒绝的原始结果见 [设备验收证据](testing/debug-loop/2026-09-12-device-save.json)。后续 instrumentationVersion=6 已连接并读取性能数据；版本 7 增加文本缓存统计；版本 8 通过 `/perf` 暴露 annotation 点击坐标、hit rect 和冲突命中事件；版本 9 新增 3D 书架点击聚焦/归架的 120Hz `CADisplayLink` 帧率爆发探针（`avgFPS / minFPS / firstGap / p50 / p95 / max / miss120 / miss60 / blurUpdates / syncs`）及分阶段主线程耗时桶（`shelfTapRaycast / shelfFocusCoverBake / shelfFocusBlurSetup / shelfFocusBlurUpdate / shelfFocusSync`）。当前版本 10 增加三个 Tab 的切换探针：每次点底部 Tab 记录 `tab.tap` / `tab.switch from=… to=…`，并在 0.65s 窗口内启动 `fps.burst.done tab.<tab>` 帧率报告（含 `firstGap / p95 / max / miss120 / miss60 / syncs`）；同时记录 `tab.appear/disappear <tab>`、`*.reload.begin/end/skip`、`bookcase.makeUIView/dismantle/attach/teardown/rebuild/host.attachWindow/host.detachWindow` 事件，以及三个 Tab 的 reload 耗时桶；新增 `POST /perf/reset` 清空采样与事件后再复测。这些数据不自动构成未来代码改动的回归通过。
 - 2026-11-16：新增 DEBUG 启动参数 `-seed-library`：通过真实导入管线把 `Resources/DebugBooks/` 里的 5 本样例 EPUB 加进书架（已有 ≥3 本时跳过），用于多书场景与拖拽换位回归。另一个参数 `-fake-provider [slow|failure]` 注入确定性 AI 客户端，见下条。
@@ -138,9 +138,12 @@ DEBUG status 返回观测版本 10。swift test 通过 432 项 Swift Testing 和
 
 已有设备工具返回的本线程绝对命令、并通过该命令 open App 后，可用 `python3 Scripts/device_snapshot.py --agent-device '<返回的绝对命令>' --debug` 做只读快检：snapshot默认15秒，daemon startup局部预算10秒，本地调用总等待30秒并预留约1秒清理；超时返回124、不自动重试、不停止共享daemon。脚本只保证本地调用退出，远端请求取消未验证。它不发现/接管设备、不构建/安装App、不注入数据，也不修改本框架的协议或观测版本。不同agent-device命令的timeout语义不同，不能将快检上限外推为所有手势的统一上限。
 
-按相同真实模型调用方式增加 Agent 失败/取消、Journal、Brain 测试。扩展前先补相应终态事件与关联 ID；Brain 投影完成不能借用 Agent 回复完成。首个场景无需重构所有 AppModel 装配或引入全局事件总线。
+### 2026-12-23 HTTP 服务自愈与瘦身
 
-优先顺序：Reflection 后续发送/失败/取消 → Journal/Brain 持久化与后台完成 → 磁盘恢复场景 → 设备网络/协议故障回归。构建指纹、通用场景注册和多设备选择完善后，再评估 CI/MCP；这些是待办而非当前能力。
+- 定位到锁屏/切后台后 `NWListener` 失效不会自动恢复（`Connection refused`）。在 `DebugHTTPServer` 启用 `allowLocalEndpointReuse`、区分 `.ready/.waiting/.failed` 状态、补 `503` 文案，并在收到完整请求后取消 10s 读取超时。
+- 在 `DebugLoop` 监听 `willEnterForegroundNotification` / `didBecomeActiveNotification` 自动仅重建传输层（保留 `Perf` 与隔离会话），并在 `/status` 暴露 `listenerState` 与 `listenerRestarts`。
+- 移除已结案的 `GET /audio`、`POST /transcribe` 与 `debug_loop.py transcribe` 逻辑，请求体上限从 8MB 收回 64KB；同步移除 `Perf.swift` 中已废弃的 `shelfFocusCoverBake`、`shelfFocusBlurSetup`、`shelfFocusBlurUpdate` 与 `blurUpdateCount`。新增 `debug_loop.py perf-reset`、`events` 子命令，并记录/透出 `iproxy` stderr 方便区分“App 未监听”与 USB 转发故障。
+- 本服务定位收敛为轻量真机观测（`/status`、`/perf`、`/perf/reset`、`/events`）、窗口截图（`/screenshot`）及最小 Reflection 保存冒烟；不再计划扩建 Agent/Journal/Brain/CI/MCP HTTP 框架（业务逻辑由 `swift test` 与 `-fake-provider` XCUITest 覆盖）。`Sources/SpeechCore/FileTranscriptionService.swift` 暂未删除。
 
 2026-12-18 书脊一致性复核。swift test 通过 432 项 Swift Testing 和 30 项 XCTest，覆盖三种厚度、三种进度下垂带与标题净距和取书转角。待设备检查边角书、横屏、极限拨动时的书名可读性与归架对齐。
 

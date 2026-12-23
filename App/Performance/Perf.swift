@@ -30,9 +30,6 @@ final class Perf {
         case markdownRender      // AgentMarkdownText 单次 body 渲染（整串解析+重建）
         case textMeasure         // FitTextView 单次全量测量（boundingRect）
         case shelfTapRaycast     // 3D 书架点击射线命中+屏幕投影
-        case shelfFocusCoverBake // 聚焦封面纹理烘焙/取缓存
-        case shelfFocusBlurSetup // 聚焦光学模糊初始化
-        case shelfFocusBlurUpdate // 聚焦光学模糊逐帧 updateUIView
         case shelfFocusSync      // 聚焦切换期间 3D 书柜 sync
         case shelfFocusOpenFrame // 书架→聚焦展开动画单帧间隔（CADisplayLink）
         case shelfFocusDismissFrame // 聚焦→归架动画单帧间隔（CADisplayLink）
@@ -81,7 +78,6 @@ final class Perf {
         var lastTimestamp: CFTimeInterval?
         var firstFrameGapMS: Double?
         var frameIntervalsMS: [Double] = []
-        var blurUpdateCount: Int = 0
         var syncCount: Int = 0
     }
     private var activeFrameBurst: FrameBurst?
@@ -124,11 +120,6 @@ final class Perf {
         link.add(to: .main, forMode: .common)
         frameBurstLink = link
         event("fps.burst.start \(label) window=\(Int(duration * 1000))ms")
-    }
-
-    func noteFrameBurstBlurUpdate() {
-        guard isEnabled, activeFrameBurst != nil else { return }
-        activeFrameBurst?.blurUpdateCount += 1
     }
 
     func noteFrameBurstSync() {
@@ -193,8 +184,8 @@ final class Perf {
         let hitches60 = dts.filter { $0 > 18.0 }.count
         let firstGap = burst.firstFrameGapMS ?? 0
         event(String(
-            format: "fps.burst.done %@ frames=%d avgFPS=%.1f minFPS=%.1f firstGap=%.1fms p50=%.1fms p95=%.1fms max=%.1fms miss120=%d miss60=%d blurUpdates=%d syncs=%d",
-            burst.label, count, avgFPS, minFPS, firstGap, p50, p95, maxDT, hitches120, hitches60, burst.blurUpdateCount, burst.syncCount
+            format: "fps.burst.done %@ frames=%d avgFPS=%.1f minFPS=%.1f firstGap=%.1fms p50=%.1fms p95=%.1fms max=%.1fms miss120=%d miss60=%d syncs=%d",
+            burst.label, count, avgFPS, minFPS, firstGap, p50, p95, maxDT, hitches120, hitches60, burst.syncCount
         ))
     }
 
@@ -325,9 +316,6 @@ final class Perf {
         case .markdownRender: "markdownRender"
         case .textMeasure: "textMeasure"
         case .shelfTapRaycast: "shelfTapRaycast"
-        case .shelfFocusCoverBake: "shelfFocusCoverBake"
-        case .shelfFocusBlurSetup: "shelfFocusBlurSetup"
-        case .shelfFocusBlurUpdate: "shelfFocusBlurUpdate"
         case .shelfFocusSync: "shelfFocusSync"
         case .shelfFocusOpenFrame: "shelfFocusOpenFrame"
         case .shelfFocusDismissFrame: "shelfFocusDismissFrame"
@@ -442,9 +430,6 @@ extension Perf {
             .markdownRender: "Markdown 单次渲染",
             .textMeasure: "单次全量测量",
             .shelfTapRaycast: "书架点击 3D 射线命中+投影",
-            .shelfFocusCoverBake: "聚焦封面纹理烘焙/缓存命中",
-            .shelfFocusBlurSetup: "聚焦光学模糊初始化",
-            .shelfFocusBlurUpdate: "聚焦光学模糊单帧 updateUIView",
             .shelfFocusSync: "聚焦期间 3D 书柜 sync",
             .shelfFocusOpenFrame: "书架→聚焦展开帧间隔（ms）",
             .shelfFocusDismissFrame: "聚焦→归架帧间隔（ms）",
