@@ -155,3 +155,9 @@ DEBUG status 返回观测版本 10。swift test 通过 432 项 Swift Testing 和
 开合纸色：真机待核对浅色、深色、暖色及阅读中切换主题后退出。检查封面前后亮度和纸色是否反复变化。
 
 书架上下延展：真机待验证首末层快速回弹、拖书临时层及横竖屏，确认没有露出柜体外沿。
+
+### 2026-12-23 阅读期暂停后台 3D 书架
+
+修复 `caa64f4` 引入的 `.overlay` 阅读器遮挡期间后台 3D 书架继续空转的问题：阅读器打开期间（`readerSelection != nil`）分离 `ARView`（记录 `bookcase.arview.pause` / `bookcase.arview.detachSuperview`）、停用 `pickupLink` 与 `CMMotionManager`、关闭 `PickupDepthFocus` 后处理，并缓存 `paper` / `turnedPaper` / `pickupDetails` / `frontBoard` 实体引用以减少开合动画期间的树查找。未升级 `protocolVersion` 或 `instrumentationVersion`。
+
+待真机复测：从 3D 书架正常点开书籍（含最近阅读带丝带书籍）并快速上下/左右滚动，对比从搜索或其它 Tab 打开是否一致流畅；点击关闭确认合书动画、书脊归位、景深模糊和丝带恢复正常；阅读中旋转屏幕或切换深浅/纸色后返回书架确认对齐正常。

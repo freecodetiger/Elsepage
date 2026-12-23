@@ -25,6 +25,10 @@ struct Bookcase3DSceneView: UIViewRepresentable {
     let highlightToken: UUID?
     let focusedBookID: BookID?
     let pickupInput: PickupInput
+    /// True while a full-screen reader covers the shelf (including the `.overlay`
+    /// spread transition), so the occluded `ARView`, display link, motion updates,
+    /// and GPU depth-blur post-process stop competing with reader scrolling.
+    let isPaused: Bool
     let viewportSize: CGSize
     let onSelectBook: (Book) -> Void
     let onDragStateChange: (Bool, String?) -> Void
@@ -49,7 +53,8 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             model: model,
             focusedBookID: focusedBookID,
             viewportSize: viewportSize,
-            dark: colorScheme == .dark
+            dark: colorScheme == .dark,
+            paused: isPaused
         )
     }
 
@@ -170,8 +175,22 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         private var hand = SIMD3<Float>.zero
         private var handVelocity = SIMD3<Float>.zero
         private var lastTick: CFTimeInterval = 0
+        private var paused = false
+        private weak var cachedHeldEntity: Entity?
+        private weak var paperEntity: Entity?
+        private weak var turnedPaperEntity: Entity?
+        private weak var pickupDetailsEntity: Entity?
+        private weak var frontBoardEntity: Entity?
         private let motion = CMMotionManager()
         private var neutralGravity: CMAcceleration?
+
+        private func clearHeldEntityCache() {
+            cachedHeldEntity = nil
+            paperEntity = nil
+            turnedPaperEntity = nil
+            pickupDetailsEntity = nil
+            frontBoardEntity = nil
+        }
 
         private func endPickup() {
             pickupLink?.invalidate()
@@ -184,7 +203,12 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             if let id = heldID, let entity = bookEntities[id] {
                 entity.components.remove(OpacityComponent.self)
                 entity.transform = Transform(translation: slot)
-                entity.findEntity(named: "pickupDetails")?.removeFromParent()
+                if let paper = paperEntity ?? entity.findEntity(named: "paper") {
+                    paper.scale.x = 1
+                    paper.position.x = 0
+                }
+                (turnedPaperEntity ?? entity.findEntity(named: "turnedPaper"))?.removeFromParent()
+                (pickupDetailsEntity ?? entity.findEntity(named: "pickupDetails"))?.removeFromParent()
                 if let shadow = bookShadowEntities[id] {
                     shadow.isEnabled = true
                     shadow.position.z = slot.z + 0.005
@@ -195,6 +219,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                     braid?.update(transform: Transform(translation: slot), slide: 0, dt: 0)
                 }
             }
+            clearHeldEntityCache()
             cameraEntity.position.z = plankFrontZ + cameraDistanceFromFront
             portraitFill.isEnabled = false
             heldID = nil
@@ -203,6 +228,31 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             hand = .zero
             handVelocity = .zero
             lastTick = 0
+        }
+
+        private func setPaused(_ paused: Bool) {
+            guard self.paused != paused else { return }
+            self.paused = paused
+            host?.setPaused(paused)
+            if paused {
+                pickupLink?.invalidate()
+                pickupLink = nil
+                motion.stopDeviceMotionUpdates()
+                neutralGravity = nil
+                depthFocus.update(amount: 0, splitDistance: 0)
+                portraitFill.isEnabled = false
+                lastTick = 0
+                lastProbe = 0
+            }
+        }
+
+        private func startPickupLinkIfNeeded() {
+            guard pickupLink == nil else { return }
+            host?.scrollView.setContentOffset(host?.scrollView.contentOffset ?? .zero, animated: false)
+            let link = CADisplayLink(target: self, selector: #selector(tickPickup(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+            link.add(to: .main, forMode: .common)
+            pickupLink = link
         }
 
         private var currentRibbonID: BookID?
@@ -217,6 +267,10 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 Task { @MainActor in callback?() }
                 return
             }
+            if cachedHeldEntity !== entity {
+                clearHeldEntityCache()
+                cachedHeldEntity = entity
+            }
             if heldID == nil || rebuilt {
                 heldID = id
                 entity.stopAllAnimations()
@@ -228,19 +282,15 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                                                               width: size.width, height: size.height)
                     }
                 }
-                if pickupLink == nil {
-                    host?.scrollView.setContentOffset(host?.scrollView.contentOffset ?? .zero, animated: false)
-                    let link = CADisplayLink(target: self, selector: #selector(tickPickup(_:)))
-                    link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
-                    link.add(to: .main, forMode: .common)
-                    pickupLink = link
-                }
+            }
+            if !paused {
+                startPickupLinkIfNeeded()
             }
             if rebuilt || lastTick == 0 { renderPickup() }
         }
 
         @objc private func tickPickup(_ link: CADisplayLink) {
-            guard heldID != nil else { return }
+            guard !paused, heldID != nil else { return }
             guard host?.window != nil, UIApplication.shared.applicationState == .active else {
                 if motion.isDeviceMotionActive { motion.stopDeviceMotionUpdates() }
                 neutralGravity = nil
@@ -359,7 +409,11 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             entity.transform = Transform(scale: SIMD3(repeating: scale), rotation: pose.rotation, translation: origin)
             let time = pickupInput.opening
             var ribbonTransform = entity.transform
-            if time > 0 || entity.findEntity(named: "turnedPaper") != nil {
+            if cachedHeldEntity !== entity {
+                clearHeldEntityCache()
+                cachedHeldEntity = entity
+            }
+            if time > 0 || turnedPaperEntity != nil {
                 func ease(_ x: Float) -> Float {
                     let u = min(1, max(0, x))
                     return u * u * (3 - 2 * u)
@@ -372,22 +426,31 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 let pivot = SIMD3<Float>((read - 0.5) * w, 0, d / 2)
                 let rotation = simd_quatf(angle: turn * .pi, axis: [0,1,0])
                 let hinge = Transform(rotation: rotation, translation: pivot - rotation.act(pivot))
-                if let paper = entity.findEntity(named: "paper") {
-                    let moving = entity.findEntity(named: "turnedPaper") ?? paper.clone(recursive: false)
+                if let paper = paperEntity ?? entity.findEntity(named: "paper") {
+                    paperEntity = paper
+                    let moving = turnedPaperEntity ?? entity.findEntity(named: "turnedPaper") ?? paper.clone(recursive: false)
                     if moving.parent == nil {
                         moving.name = "turnedPaper"
                         entity.addChild(moving)
                     }
+                    turnedPaperEntity = moving
                     paper.scale.x = time == 0 ? 1 : 1 - read
                     paper.position.x = time == 0 ? 0 : w * read / 2
                     moving.scale.x = read
                     moving.orientation = rotation
                     let center = SIMD3<Float>(-w * (1 - read) / 2, paper.position.y, paper.position.z)
                     moving.position = hinge.translation + rotation.act(center)
-                    if time == 0 { moving.removeFromParent() }
+                    if time == 0 {
+                        moving.removeFromParent()
+                        turnedPaperEntity = nil
+                    }
                 }
-                entity.findEntity(named: "pickupDetails")?.transform = hinge
-                if let board = entity.findEntity(named: "frontBoard") {
+                if pickupDetailsEntity == nil || pickupDetailsEntity?.parent !== entity {
+                    pickupDetailsEntity = entity.findEntity(named: "pickupDetails")
+                }
+                pickupDetailsEntity?.transform = hinge
+                if let board = frontBoardEntity ?? entity.findEntity(named: "frontBoard") {
+                    frontBoardEntity = board
                     board.orientation = rotation
                     board.position = hinge.translation + rotation.act([-size.width / 2 + 0.0011, size.height / 2, 0])
                 }
@@ -461,7 +524,8 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                     model: model,
                     focusedBookID: self.lastSyncedFocusedID,
                     viewportSize: self.lastSyncedViewport,
-                    dark: self.lastAppliedDark ?? false
+                    dark: self.lastAppliedDark ?? false,
+                    paused: self.paused
                 )
             }
         }
@@ -511,11 +575,21 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             model: LibraryModel,
             focusedBookID: BookID?,
             viewportSize: CGSize,
-            dark: Bool
+            dark: Bool,
+            paused: Bool = false
         ) {
             guard let host, viewportSize.width > 10, viewportSize.height > 10 else { return }
             // Never tear down the 3D scene while a book is actively held in the user's hand.
             if activeDrag != nil { return }
+
+            if heldID != focusedBookID, heldID != nil { endPickup() }
+            setPaused(paused)
+            if paused {
+                lastSyncedModel = model
+                lastSyncedViewport = viewportSize
+                lastSyncedFocusedID = focusedBookID
+                return
+            }
 
             let syncInterval = Perf.shared.begin(.shelfFocusSync)
             Perf.shared.noteFrameBurstSync()
@@ -564,7 +638,6 @@ struct Bookcase3DSceneView: UIViewRepresentable {
                 fontVersion: systemFontVersion
             )
 
-            if heldID != focusedBookID, heldID != nil { endPickup() }
             let rebuilt = signature != lastBuiltSignature
             if rebuilt {
                 lastBuiltSignature = signature
@@ -734,6 +807,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             // Keep its transform owner and the in-flight print upload across scene rebuilds.
             let retained = heldID.flatMap { bookEntities[$0] }
             let oldSize = heldID.flatMap { bookBoundsLocal[$0] }
+            clearHeldEntityCache()
             bookcaseEntity.children.removeAll()
             bookEntities.removeAll()
             bookShadowEntities.removeAll()
@@ -1688,6 +1762,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
 final class Bookcase3DHostView: UIView {
     let arView: ARView
     let scrollView: UIScrollView
+    private var isPaused = false
 
     override init(frame: CGRect) {
         arView = ARView(frame: frame, cameraMode: .nonAR, automaticallyConfigureSession: false)
@@ -1706,17 +1781,27 @@ final class Bookcase3DHostView: UIView {
         addSubview(scrollView)
     }
 
+    func setPaused(_ paused: Bool) {
+        guard isPaused != paused else { return }
+        isPaused = paused
+        updateARViewAttachment()
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil {
+        updateARViewAttachment()
+    }
+
+    private func updateARViewAttachment() {
+        if window == nil || isPaused {
             // The SwiftUI TabView removes non-selected tab controllers from the
-            // window but keeps this host alive. RealityKit's ARView keeps its
-            // render loop running while it stays in a superview, blocking the
-            // main thread every frame on the paper tabs. Detach it completely
-            // so the engine pauses; re-add the same ARView (scene intact) on
-            // return instead of rebuilding it.
+            // window and the spread reader overlays the shelf inside the same
+            // window. RealityKit's ARView keeps its render loop running while it
+            // stays in a superview, blocking the main thread and GPU during
+            // reading. Detach it completely so the engine pauses; re-add the same
+            // ARView (scene intact) on return instead of rebuilding it.
             if arView.superview != nil {
-                Perf.shared.event("bookcase.host.detachWindow")
+                Perf.shared.event(isPaused ? "bookcase.arview.pause" : "bookcase.host.detachWindow")
                 arView.isHidden = true
                 arView.removeFromSuperview()
                 Perf.shared.event("bookcase.arview.detachSuperview")

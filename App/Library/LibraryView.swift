@@ -304,6 +304,7 @@ struct LibraryView: View {
                         highlightToken: model.highlightedBook?.token,
                         focusedBookID: focusedSelection?.book.id,
                         pickupInput: focusedSelection?.input ?? idlePickup,
+                        isPaused: readerSelection != nil,
                         viewportSize: fullScreenSize,
                         onSelectBook: { book in
                             model.clearHighlight()
