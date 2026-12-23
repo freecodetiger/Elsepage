@@ -166,6 +166,9 @@ struct Bookcase3DSceneView: UIViewRepresentable {
         private let portraitFill = DirectionalLight()
         private let depthFocus = PickupDepthFocus()
         private var pickupLink: CADisplayLink?
+        private var scrollPacingLink: CADisplayLink?
+        private var scrollPacingIdleTicks = 0
+        private var scrollPacingLastY: CGFloat = 0
         private var detailTask: Task<Void, Never>?
         private var heldID: BookID?
         private var slot = SIMD3<Float>.zero
@@ -235,6 +238,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             self.paused = paused
             host?.setPaused(paused)
             if paused {
+                stopScrollPacingLink()
                 pickupLink?.invalidate()
                 pickupLink = nil
                 motion.stopDeviceMotionUpdates()
@@ -493,6 +497,7 @@ struct Bookcase3DSceneView: UIViewRepresentable {
 
         func teardown() {
             endPickup()
+            stopScrollPacingLink()
             Perf.shared.event("bookcase.teardown")
             stopAutoScroll()
             highlightBobTask?.cancel()
@@ -770,21 +775,69 @@ struct Bookcase3DSceneView: UIViewRepresentable {
             syncCameraToScrollOffset()
         }
 
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+            startScrollPacingLink(for: scrollView)
+        }
+
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            startScrollPacingLink(for: scrollView)
             syncCameraToScrollOffset()
+        }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate && !scrollView.isDecelerating {
+                stopScrollPacingLink()
+            }
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+            stopScrollPacingLink()
+        }
+
+        func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+            stopScrollPacingLink()
+        }
+
+        /// Keeps UIKit's ProMotion scroll/rebound spring in steady 120Hz stepping
+        /// while the bookcase moves, so RealityKit's 60Hz `ARView` samples smooth
+        /// 16.7ms monotonic intervals instead of an alternating 10/23ms (1:3) sawtooth.
+        private func startScrollPacingLink(for scrollView: UIScrollView) {
+            guard !paused, scrollPacingLink == nil else {
+                scrollPacingIdleTicks = 0
+                return
+            }
+            scrollPacingIdleTicks = 0
+            scrollPacingLastY = scrollView.contentOffset.y
+            let link = CADisplayLink(target: self, selector: #selector(handleScrollPacingTick(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            scrollPacingLink = link
+        }
+
+        private func stopScrollPacingLink() {
+            scrollPacingLink?.invalidate()
+            scrollPacingLink = nil
+            scrollPacingIdleTicks = 0
+        }
+
+        @objc private func handleScrollPacingTick(_ link: CADisplayLink) {
+            guard !paused, let scroll = host?.scrollView else {
+                stopScrollPacingLink()
+                return
+            }
+            let y = scroll.contentOffset.y
+            if abs(y - scrollPacingLastY) < 0.01 && !scroll.isDragging && !scroll.isDecelerating {
+                scrollPacingIdleTicks += 1
+                if scrollPacingIdleTicks >= 3 { stopScrollPacingLink() }
+            } else {
+                scrollPacingIdleTicks = 0
+                scrollPacingLastY = y
+            }
         }
 
         private func syncCameraToScrollOffset() {
             guard let host else { return }
-            let scroll = host.scrollView
-            let raw = scroll.contentOffset.y
-            let lower = -scroll.adjustedContentInset.top
-            let upper = max(lower, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
-            let edge = min(upper, max(lower, raw))
-            // UIKit already damps the drag. Ease into the visual limit gradually.
-            let limit = max(CGFloat(1), min(68, CGFloat(tierStep) * ptsPerMeter * 0.25))
-            let delta = raw - edge
-            let offsetY = edge + delta / (1 + abs(delta) / limit)
+            let offsetY = host.scrollView.contentOffset.y
             let scrollMeters = Float(offsetY / max(1, ptsPerMeter))
             let camY = initialCameraY - scrollMeters
             cameraEntity.position.y = camY

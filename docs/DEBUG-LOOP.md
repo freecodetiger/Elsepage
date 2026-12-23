@@ -164,3 +164,8 @@ DEBUG status 返回观测版本 10。swift test 通过 432 项 Swift Testing 和
 修复 `caa64f4` 引入的 `.overlay` 阅读器遮挡期间后台 3D 书架继续空转的问题：阅读器打开期间（`readerSelection != nil`）分离 `ARView`（记录 `bookcase.arview.pause` / `bookcase.arview.detachSuperview`）、停用 `pickupLink` 与 `CMMotionManager`、关闭 `PickupDepthFocus` 后处理，并缓存 `paper` / `turnedPaper` / `pickupDetails` / `frontBoard` 实体引用以减少开合动画期间的树查找。未升级 `protocolVersion` 或 `instrumentationVersion`。
 
 待真机复测：从 3D 书架正常点开书籍（含最近阅读带丝带书籍）并快速上下/左右滚动，对比从搜索或其它 Tab 打开是否一致流畅；点击关闭确认合书动画、书脊归位、景深模糊和丝带恢复正常；阅读中旋转屏幕或切换深浅/纸色后返回书架确认对齐正常。
+
+### 2026-12-23 书架回弹去二次阻尼与 120Hz 锁相
+
+- 移除 `syncCameraToScrollOffset()` 中叠在 `UIScrollView` 原生橡皮筋之外的二次压缩公式，恢复 1:1 透传 `contentOffset.y`。
+- 通过临时 `SceneEvents.Update` + `scrollViewDidScroll` 探针在 iPhone 17 / iOS 27.0 抓到高速回弹期 `10.1ms / 23.2ms`（`3:1` 衰减锯齿，`maxOffPres=27.33pt`）；锁 60Hz `CADisplayLink` 未能消除，而改用滚动/回弹期短命 `120Hz` `CADisplayLink`（静止 3 帧或结束滚动即销毁，暂停/退出即停）后，两次实测均稳在 `p50=16.7ms / p95=17.0~17.1ms`、`maxOffPres=9.67~11.00pt`，位移单调递减；探针已移除。
