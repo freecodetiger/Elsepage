@@ -209,7 +209,8 @@ struct LibraryView: View {
                     await nextActionModel.reload()
                     guard readerSelection == nil, previousInput === focusedSelection?.input,
                           previousInput?.returning != true else { return }
-                    if nextActionModel.pendingReflection?.book.id == closedBook.id {
+                    if nextActionModel.pendingReflection?.book.id == closedBook.id
+                        || nextActionModel.hasPendingDraft(for: closedBook.id) {
                         // Keep focused cover open so the user immediately sees the reflection prompt.
                         if focusedSelection?.book.id != closedBook.id {
                             focus(closedBook)
@@ -320,15 +321,18 @@ struct LibraryView: View {
                     .allowsHitTesting(focusedSelection == nil)
                     .accessibilityHidden(focusedSelection != nil)
 
-                    if let pending = nextActionModel.pendingReflection,
-                       focusedSelection == nil {
+                    if focusedSelection == nil,
+                       let draftBook = nextActionModel.pendingDraft.flatMap({ draft in
+                           model.books.first { $0.id == draft.bookID }
+                       }) ?? nextActionModel.pendingReflection?.book {
+                        let isDraft = nextActionModel.hasPendingDraft(for: draftBook.id)
                         VStack {
                             Spacer()
                             Button(action: presentReflection) {
                                 HStack(spacing: 8) {
-                                    Image(systemName: "square.and.pencil")
+                                    Image(systemName: isDraft ? "waveform" : "square.and.pencil")
                                         .font(.caption.weight(.medium))
-                                    Text("记下《\(pending.book.title)》刚才的想法")
+                                    Text(isDraft ? "继续《\(draftBook.title)》未完的想法" : "记下《\(draftBook.title)》刚才的想法")
                                         .font(.system(size: 13, weight: .regular))
                                         .lineLimit(1)
                                     Image(systemName: "arrow.right")
@@ -364,7 +368,8 @@ struct LibraryView: View {
                         viewportSize: proxy.size,
                         safeInsets: proxy.safeAreaInsets,
                         namespace: shelfTransitionNamespace,
-                        hasPendingReflection: nextActionModel.pendingReflection?.book.id == latestBook.id,
+                        hasPendingReflection: nextActionModel.pendingReflection?.book.id == latestBook.id
+                            || nextActionModel.hasPendingDraft(for: latestBook.id),
                         focusProgress: $focusProgress,
                         onOpenReader: {
                             guard !turning else { return }
@@ -695,6 +700,44 @@ struct LibraryView: View {
     // MARK: - Pending Reflection
 
     private func presentReflection() {
+        if let pendingDraft = nextActionModel.pendingDraft,
+           let sessionID = pendingDraft.sessionID,
+           let book = model.books.first(where: { $0.id == pendingDraft.bookID }) {
+            let syntheticSession = ReadingSession(
+                id: sessionID,
+                bookID: book.id,
+                startedAt: pendingDraft.updatedAt,
+                endedAt: pendingDraft.updatedAt,
+                startLocator: pendingDraft.primaryLocator,
+                endLocator: pendingDraft.primaryLocator
+            )
+            let sessionModel = SessionReflectionModel(
+                book: book,
+                summary: SessionEndingSummary(session: syntheticSession),
+                locator: pendingDraft.primaryLocator,
+                additionalLocators: pendingDraft.visitedLocators,
+                linkedHighlightIDs: pendingDraft.linkedHighlightIDs,
+                highlightTexts: pendingDraft.highlightTexts,
+                reflectionRepository: model.reflectionRepository,
+                readerAgent: model.readerAgent,
+                makePolishService: model.makePolishService,
+                achievements: achievements,
+                recordAgentDiscussion: { sessionID in
+                    try? await model.sessionService.recordAgentDiscussion(id: sessionID)
+                }
+            )
+            let audioStore = AudioFileStore.live()
+            let urls = pendingDraft.audioDraftFileNames.compactMap { name -> URL? in
+                guard let url = try? audioStore.draftURL(named: name),
+                      FileManager.default.fileExists(atPath: url.path) else { return nil }
+                return url
+            }
+            sessionModel.applyRestoredDraft(pendingDraft, draftAudioURLs: urls)
+            didSaveReflectionInSheet = false
+            presentedReflectionSessionID = pendingDraft.sessionID
+            reflection = sessionModel
+            return
+        }
         guard let pending = nextActionModel.pendingReflection,
               let locator = pending.session.endLocator else { return }
         didSaveReflectionInSheet = false

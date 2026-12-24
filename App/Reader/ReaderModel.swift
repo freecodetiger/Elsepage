@@ -1,4 +1,5 @@
 import AgentRuntime
+import AppInfrastructure
 import CoreGraphics
 import Foundation
 import LibraryCore
@@ -7,6 +8,7 @@ import ReaderCore
 import ReaderAgent
 import ReadingSessionCore
 import ReflectionCore
+import SpeechCore
 import UIKit
 
 /// A live text selection captured from the navigator, plus its on-screen
@@ -22,6 +24,21 @@ struct ReaderSelectionContext: Equatable {
 struct ReaderHelpPresentation: Identifiable {
     let id = UUID()
     let model: ReaderHelpModel
+}
+
+struct ReaderBookThoughtItem: Identifiable, Equatable {
+    let reflection: Reflection
+    let primaryLocator: BookLocator?
+    let visitedLocators: [BookLocator]
+    var id: ReflectionID { reflection.id }
+}
+
+enum ReaderReflectionMode: Equatable {
+    case hidden
+    /// Ambient voice-first state: no drawer, no top glass chrome, hit-test pass-through.
+    case listening
+    /// Non-modal 6-detent drawer for reviewing transcript, editing, or chatting with 页外.
+    case drawer
 }
 
 /// The single in-place annotation surface. Either the toolbar for a fresh
@@ -104,6 +121,27 @@ final class ReaderModel {
     var transientNotice: ReaderTransientNotice?
     private var pendingHighlightAfterJumpID: UUID?
     var contextReflection: SessionReflectionModel?
+    var bookThoughts: [ReaderBookThoughtItem] = []
+    var reflectionMode: ReaderReflectionMode = .hidden
+    var reflectionSession: SessionReflectionModel?
+    var reflectionDrawerDetent: ReflectionDrawerDetent = .compact35
+    var reflectionFocusRequested = false
+    var liveAudioLevel: Float = 0
+    var reflectionEchoText: String = ""
+    var reflectionStatusNotice: String?
+    var isAwaitingVoiceFinal = false
+    var reflectionAnchorSnapshot: ReflectionAnchorSnapshot?
+    @ObservationIgnored private var reflectionAnchorCollector: ReflectionAnchorCollector?
+    @ObservationIgnored private var reflectionRecorder = VoiceReflectionRecorder()
+    @ObservationIgnored private var voiceObservationTask: Task<Void, Never>?
+    @ObservationIgnored private var voiceTextBeforeTake = ""
+    @ObservationIgnored private var voiceAudioDraftsBeforeTake: [URL] = []
+    @ObservationIgnored private var userRequestedVoiceStop = false
+    @ObservationIgnored private var voiceAutoContinueCount = 0
+    @ObservationIgnored private var isAutoContinuingVoice = false
+    @ObservationIgnored private var reflectionAudioStore = AudioFileStore.live()
+    @ObservationIgnored private var reflectionDraftStore = ReflectionDraftStore()
+    @ObservationIgnored private var reflectionGeneration: UInt64 = 0
     private(set) var currentLocator: BookLocator?
     private(set) var canNavigateBack = false
     private(set) var activeSession: ReadingSession?
@@ -233,6 +271,10 @@ final class ReaderModel {
            !end.identifiesSameAnchor(as: locator) {
             self.activeSession = nil
         }
+        if reflectionMode != .hidden {
+            reflectionAnchorCollector?.recordNavigation(to: locator)
+            reflectionAnchorSnapshot = reflectionAnchorCollector?.currentSnapshot()
+        }
         if activeSession == nil {
             Task { [weak self] in await self?.startSessionIfNeeded(at: locator) }
         }
@@ -353,7 +395,13 @@ final class ReaderModel {
             updatedAt: now
         )
         replaceAnnotation(annotation)
-        return highlights.first { $0.id == annotation.id }
+        let created = highlights.first { $0.id == annotation.id }
+        if reflectionMode != .hidden, let created {
+            reflectionAnchorCollector?.recordHighlight(locator: locator)
+            reflectionAnchorSnapshot = reflectionAnchorCollector?.currentSnapshot()
+            reflectionSession?.appendHighlightLink(id: created.id, text: locator.textHighlight)
+        }
+        return created
     }
 
     // MARK: Selection toolbar
@@ -427,7 +475,13 @@ final class ReaderModel {
         guard case .selection(let context) = annotationMenu else { return }
         annotationMenu = nil
         onSelectionFinished?()
-        Task { await reflect(on: context.locator) }
+        Task {
+            await startAmbientReflection(
+                at: context.locator,
+                isExactSelection: true,
+                startListening: true
+            )
+        }
     }
 
     func askAgentFromSelection() {
@@ -440,15 +494,21 @@ final class ReaderModel {
             helpModel = existing
         } else {
             let anchor = context.locator
+            let excerpt = context.text
             helpModel = ReaderHelpModel(
                 book: book,
                 anchor: anchor,
-                selectedText: context.text,
+                selectedText: excerpt,
                 chapterTitle: currentChapterTitle,
                 service: readerHelpService
-            ) { [weak self] body in
+            ) { [weak self] turns in
                 guard let self else { throw ReaderHelpModelError.readerUnavailable }
-                try await self.saveHelpNote(anchor: anchor, range: context.range, body: body)
+                try await self.saveHelpAsThought(
+                    anchor: anchor,
+                    range: context.range,
+                    selectedText: excerpt,
+                    turns: turns
+                )
             }
             helpSession = helpModel
         }
@@ -613,12 +673,26 @@ final class ReaderModel {
     }
 
     func openNote(forHighlightID id: UUID) {
+        openThought(forHighlightID: id)
+    }
+
+    /// Unified v0.5 highlight action: if the highlight owns a legacy NoteEntry,
+    /// keep it accessible; otherwise launch a thought anchored to that highlight.
+    func openThought(forHighlightID id: UUID) {
         dismissHighlightMenu()
-        guard let note = annotation(forHighlightID: id)?.notes.first else {
-            openNoteEditor(.highlight(id))
+        if let note = annotation(forHighlightID: id)?.notes.first {
+            openNoteEditor(.note(note.id))
             return
         }
-        openNoteEditor(.note(note.id))
+        guard let highlight = highlights.first(where: { $0.id == id }) else { return }
+        Task {
+            await startAmbientReflection(
+                at: highlight.locator,
+                isExactSelection: true,
+                startListening: true
+            )
+            reflectionSession?.appendHighlightLink(id: highlight.id, text: highlight.locator.textHighlight)
+        }
     }
 
     private func showAnnotationConflict(noteID: UUID, highlightID: UUID, anchor: CGRect?) {
@@ -719,31 +793,103 @@ final class ReaderModel {
         replaceAnnotation(annotation)
     }
 
-    func saveHelpNote(anchor: BookLocator, range: AnnotationRange? = nil, body: String) async throws {
-        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let now = Date()
-        let resolvedRange = range ?? AnnotationRange(
+    /// Saves a satisfactory temporary "问 AI" thread directly into unified 想法
+    /// (`Reflection`) with strict user/agent provenance (PRD P2 / P9): the root
+    /// reflection holds only the quoted excerpt and user question, while AI
+    /// replies are stored as `.agentGenerated` messages so Thoughts never
+    /// double-replies and Brain never mistakes AI prose for user beliefs.
+    func saveHelpAsThought(
+        anchor: BookLocator,
+        range: AnnotationRange? = nil,
+        selectedText: String,
+        turns: [ReaderHelpTurn]
+    ) async throws {
+        let mappedTurns = turns.map { turn in
+            HelpThoughtTurn(role: turn.role == .user ? .user : .agent, content: turn.content)
+        }
+        let service = HelpThoughtSubmissionService(repository: reflectionRepository)
+        let linkedIDs = annotation(for: anchor, range: range).flatMap { item in
+            item.highlight != nil ? [item.id] : nil
+        } ?? []
+        _ = try await service.submit(HelpThoughtDraft(
             bookID: book.id,
-            resourceHref: anchor.href,
+            sessionID: activeSession?.id,
+            locator: anchor,
+            selectedExcerpt: selectedText,
+            turns: mappedTurns,
+            linkedHighlightIDs: linkedIDs
+        ))
+        NotificationCenter.default.post(name: .reflectionArchiveDidChange, object: nil)
+        Haptics.reflectionSaved()
+        await loadBookThoughts()
+    }
+
+    /// Loads this book's persisted thoughts (`Reflection`) and their locator
+    /// evidence so the unified 「痕迹」 list shows thoughts, highlights, and
+    /// legacy notes together.
+    func loadBookThoughts() async {
+        do {
+            let list = try await reflectionRepository.reflections(for: book.id)
+            var items: [ReaderBookThoughtItem] = []
+            items.reserveCapacity(list.count)
+            for reflection in list {
+                let locators = (try? await reflectionRepository.evidence(for: reflection.id))?
+                    .filter { $0.sourceType == .bookLocator }
+                    .compactMap(\.locator) ?? []
+                items.append(ReaderBookThoughtItem(
+                    reflection: reflection,
+                    primaryLocator: locators.first,
+                    visitedLocators: Array(locators.dropFirst())
+                ))
+            }
+            bookThoughts = items
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Opens an existing persisted thought right inside the non-modal drawer
+    /// (and navigates to its primary anchor when present).
+    func openSavedThought(_ item: ReaderBookThoughtItem) {
+        let anchor = item.primaryLocator ?? currentLocator
+        guard let anchor else { return }
+        let syntheticSession = ReadingSession(
+            id: item.reflection.sessionID ?? ReadingSessionID(),
+            bookID: book.id,
+            startedAt: item.reflection.createdAt,
+            endedAt: item.reflection.createdAt,
             startLocator: anchor,
             endLocator: anchor
         )
-        var annotation = annotation(for: anchor, range: resolvedRange) ?? TextAnnotation(
-            range: resolvedRange,
-            createdAt: now,
-            updatedAt: now
+        let sessionModel = SessionReflectionModel(
+            book: book,
+            summary: SessionEndingSummary(session: syntheticSession),
+            locator: anchor,
+            additionalLocators: item.visitedLocators,
+            reflectionRepository: reflectionRepository,
+            readerAgent: readerAgent,
+            makePolishService: makePolishService,
+            achievements: achievements,
+            recordAgentDiscussion: agentDiscussionRecorder
         )
-        annotation.notes.append(NoteEntry(body: trimmed, createdAt: now, updatedAt: now))
-        annotation.updatedAt = now
-        try await textAnnotationRepository.save(annotation: annotation)
-        if let index = textAnnotations.firstIndex(where: { $0.id == annotation.id }) {
-            textAnnotations[index] = annotation
-        } else {
-            textAnnotations.append(annotation)
+        sessionModel.attachExistingReflection(item.reflection)
+        var collector = ReflectionAnchorCollector(primary: anchor)
+        for visited in item.visitedLocators {
+            collector.recordHighlight(locator: visited)
         }
-        textAnnotations.sort { $0.createdAt < $1.createdAt }
-        refreshAnnotationProjections()
+        reflectionAnchorCollector = collector
+        reflectionAnchorSnapshot = collector.currentSnapshot()
+        reflectionSession = sessionModel
+        reflectionStatusNotice = nil
+        reflectionFocusRequested = false
+        showsControls = false
+        reflectionMode = .drawer
+        reflectionDrawerDetent = .half55
+        if let primary = item.primaryLocator {
+            jump(to: primary)
+        }
     }
 
     @discardableResult
@@ -952,32 +1098,497 @@ final class ReaderModel {
     }
 
     func reflect(on locator: BookLocator) async {
-        do {
-            let session: ReadingSession
-            if let activeSession, activeSession.endedAt == nil {
-                session = activeSession
-            } else {
-                session = try await sessions.start(bookID: book.id, at: locator)
-                activeSession = session
-            }
-            let sessionHighlights = highlights(in: session)
-            contextReflection = SessionReflectionModel(
-                book: book,
-                summary: SessionEndingSummary(session: session),
-                locator: locator,
-                linkedHighlightIDs: sessionHighlights.map(\.id),
-                highlightTexts: sessionHighlights.compactMap { $0.locator.textHighlight },
-                reflectionRepository: reflectionRepository,
-                readerAgent: readerAgent,
-                makePolishService: makePolishService,
-                achievements: achievements,
-                recordAgentDiscussion: agentDiscussionRecorder
-            )
-        } catch is CancellationError {
-            return
-        } catch {
-            errorMessage = error.localizedDescription
+        await startAmbientReflection(at: locator, isExactSelection: true, startListening: true)
+    }
+
+    // MARK: - v0.5 Ambient Voice Reflection & Multi-Detent Drawer
+
+    /// Launches or resumes the unified in-reader reflection flow.
+    /// Defaults to zero-drawer ambient voice listening whenever the on-device
+    /// speech model is available; otherwise opens the drawer cleanly with an
+    /// actionable message so typing is never blocked.
+    func startAmbientReflection(
+        at explicitLocator: BookLocator? = nil,
+        isExactSelection: Bool = false,
+        startListening: Bool = true
+    ) async {
+        guard let anchorLocator = explicitLocator ?? currentLocator else { return }
+        clearTransientAnnotationUI(reason: "reflection")
+        showsControls = false
+
+        // If a saved conversation is still sitting collapsed, start a fresh thought.
+        if let existing = reflectionSession, existing.reflection != nil {
+            reflectionSession = nil
+            reflectionAnchorCollector = nil
+            reflectionAnchorSnapshot = nil
         }
+
+        let session: ReadingSession
+        if let activeSession, activeSession.endedAt == nil {
+            session = activeSession
+        } else {
+            do {
+                session = try await sessions.start(bookID: book.id, at: anchorLocator)
+                activeSession = session
+            } catch is CancellationError {
+                return
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
+        }
+
+        let model = ensureReflectionSession(
+            for: session,
+            anchorLocator: anchorLocator,
+            isExactSelection: isExactSelection
+        )
+        await model.refreshPolish()
+
+        if !startListening {
+            reflectionStatusNotice = nil
+            reflectionMode = .drawer
+            reflectionDrawerDetent = .compact35
+            reflectionFocusRequested = true
+            return
+        }
+
+        let configuration = speechConfiguration(for: model)
+        let availability = configuration.availability
+        guard availability.isAvailable else {
+            reflectionStatusNotice = availability.message
+            reflectionMode = .drawer
+            reflectionDrawerDetent = .compact35
+            reflectionFocusRequested = true
+            return
+        }
+
+        reflectionStatusNotice = nil
+        beginVoiceTake(on: model, configuration: configuration)
+    }
+
+    func resumeVoiceReflection() async {
+        guard let model = reflectionSession, model.reflection == nil else { return }
+        let configuration = speechConfiguration(for: model)
+        let availability = configuration.availability
+        guard availability.isAvailable else {
+            reflectionStatusNotice = availability.message
+            reflectionMode = .drawer
+            reflectionDrawerDetent = .compact35
+            reflectionFocusRequested = true
+            return
+        }
+        reflectionFocusRequested = false
+        showsControls = false
+        reflectionStatusNotice = nil
+        beginVoiceTake(on: model, configuration: configuration)
+    }
+
+    func openKeyboardInReflection() {
+        if reflectionRecorder.isRecording || reflectionMode == .listening {
+            userRequestedVoiceStop = true
+            stopVoiceAndMoveToDrawer(requestKeyboard: true)
+            return
+        }
+        reflectionMode = .drawer
+        if reflectionDrawerDetent == .collapsed {
+            reflectionDrawerDetent = .compact35
+        }
+        reflectionFocusRequested = true
+    }
+
+    func confirmVoiceTake() {
+        guard reflectionMode == .listening else { return }
+        userRequestedVoiceStop = true
+        stopVoiceAndMoveToDrawer(requestKeyboard: false)
+    }
+
+    func cancelAmbientVoiceTake() {
+        reflectionGeneration &+= 1
+        userRequestedVoiceStop = true
+        isAutoContinuingVoice = false
+        voiceObservationTask?.cancel()
+        voiceObservationTask = nil
+        reflectionRecorder.cancel()
+        liveAudioLevel = 0
+        reflectionEchoText = ""
+        isAwaitingVoiceFinal = false
+
+        let hadPriorText = !voiceTextBeforeTake.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hadPriorText, let model = reflectionSession {
+            model.text = voiceTextBeforeTake
+            model.audioDraftURLs = voiceAudioDraftsBeforeTake
+            reflectionRecorder.restoreDraftAudioURLs(voiceAudioDraftsBeforeTake)
+            reflectionMode = .drawer
+            reflectionDrawerDetent = .compact35
+        } else {
+            reflectionSession?.discardDraftAudioFiles()
+            reflectionDraftStore.clear(bookID: book.id)
+            reflectionSession = nil
+            reflectionAnchorCollector = nil
+            reflectionAnchorSnapshot = nil
+            reflectionMode = .hidden
+            showsControls = true
+        }
+    }
+
+    func collapseReflectionDrawer() {
+        reflectionFocusRequested = false
+        reflectionDrawerDetent = .collapsed
+    }
+
+    func expandReflectionDrawerFromCollapsed() {
+        reflectionDrawerDetent = .compact35
+    }
+
+    /// Slides the drawer completely away (`hidden`). Empty drafts are discarded;
+    /// non-empty drafts are saved silently so nothing is lost and the book stays unobstructed.
+    func hideReflectionDrawer() {
+        reflectionFocusRequested = false
+        if let model = reflectionSession, model.reflection == nil {
+            let hasText = !model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasAudio = !model.audioDraftURLs.isEmpty
+            if hasText || hasAudio {
+                persistPendingReflectionDraftIfNeeded()
+                reflectionMode = .hidden
+                reflectionDrawerDetent = .compact35
+            } else {
+                discardReflectionDraft()
+            }
+            return
+        }
+        dismissCompletedReflectionDrawer()
+    }
+
+    func dismissCompletedReflectionDrawer() {
+        reflectionFocusRequested = false
+        reflectionSession = nil
+        reflectionAnchorCollector = nil
+        reflectionAnchorSnapshot = nil
+        reflectionStatusNotice = nil
+        reflectionEchoText = ""
+        reflectionMode = .hidden
+        reflectionDrawerDetent = .compact35
+    }
+
+    func discardReflectionDraft() {
+        reflectionGeneration &+= 1
+        userRequestedVoiceStop = true
+        isAutoContinuingVoice = false
+        voiceObservationTask?.cancel()
+        voiceObservationTask = nil
+        reflectionRecorder.cancel()
+        reflectionSession?.discardDraftAudioFiles()
+        reflectionDraftStore.clear(bookID: book.id)
+        liveAudioLevel = 0
+        reflectionEchoText = ""
+        reflectionStatusNotice = nil
+        isAwaitingVoiceFinal = false
+        reflectionFocusRequested = false
+        reflectionSession = nil
+        reflectionAnchorCollector = nil
+        reflectionAnchorSnapshot = nil
+        reflectionMode = .hidden
+        reflectionDrawerDetent = .compact35
+    }
+
+    /// Saves the current unsaved reflection draft silently (no alerts, no loss).
+    /// Called on reader exit (`×`) and app backgrounding.
+    func persistPendingReflectionDraftIfNeeded() {
+        guard let model = reflectionSession, model.reflection == nil else { return }
+        if reflectionRecorder.isRecording {
+            userRequestedVoiceStop = true
+            reflectionRecorder.stop()
+            voiceObservationTask?.cancel()
+            voiceObservationTask = nil
+            liveAudioLevel = 0
+            model.audioDraftURLs = reflectionRecorder.draftAudioURLs
+        }
+        let snapshot = reflectionAnchorCollector?.currentSnapshot()
+            ?? ReflectionAnchorSnapshot(primary: model.locator, visited: model.additionalLocators)
+        let pending = model.makePendingDraft(
+            primaryLocator: snapshot.primary,
+            visitedLocators: snapshot.visited
+        )
+        reflectionDraftStore.save(pending)
+    }
+
+    /// Stops live capture cleanly right before closing the reader (zero interception).
+    func prepareReflectionForExit() {
+        persistPendingReflectionDraftIfNeeded()
+        reflectionGeneration &+= 1
+        voiceObservationTask?.cancel()
+        voiceObservationTask = nil
+        liveAudioLevel = 0
+        isAwaitingVoiceFinal = false
+        reflectionMode = .hidden
+        reflectionFocusRequested = false
+        reflectionAnchorCollector = nil
+        reflectionAnchorSnapshot = nil
+    }
+
+    /// Finalizes dwell-filtered anchors into the session model right before submission.
+    func prepareReflectionForSubmission() {
+        guard let model = reflectionSession else { return }
+        if let snapshot = reflectionAnchorCollector?.finalize() {
+            model.locator = snapshot.primary
+            model.additionalLocators = snapshot.visited
+            reflectionAnchorSnapshot = snapshot
+        }
+    }
+
+    /// Navigates to a citation or anchor and collapses the drawer so the target
+    /// passage is immediately visible instead of hidden beneath an opaque sheet.
+    func revealSource(locator: BookLocator) {
+        jump(to: locator)
+        showNotice(.returnedToSource)
+        if reflectionMode == .drawer {
+            reflectionFocusRequested = false
+            reflectionDrawerDetent = .collapsed
+        }
+    }
+
+    /// Opens an existing book chapter label for an anchor chip.
+    func compactAnchorLabel(for snapshot: ReflectionAnchorSnapshot) -> String {
+        let primaryText = snapshot.primary.totalProgression.map { "\(Int(($0 * 100).rounded()))%" } ?? ""
+        if snapshot.visited.isEmpty {
+            return primaryText.isEmpty ? "↗" : "↗ \(primaryText)"
+        }
+        return primaryText.isEmpty ? "↗ +\(snapshot.visited.count)" : "↗ \(primaryText) +\(snapshot.visited.count)"
+    }
+
+    func anchorLabel(for locator: BookLocator) -> String {
+        let chapterTitle = chapter(for: locator)?.title
+        let percent = locator.totalProgression.map { "\(Int(($0 * 100).rounded()))%" }
+        if let chapterTitle, let percent {
+            return "\(chapterTitle) · \(percent)"
+        }
+        return chapterTitle ?? percent ?? "原文位置"
+    }
+
+    private func ensureReflectionSession(
+        for session: ReadingSession,
+        anchorLocator: BookLocator,
+        isExactSelection: Bool
+    ) -> SessionReflectionModel {
+        if let existing = reflectionSession {
+            if isExactSelection {
+                reflectionAnchorCollector?.recordHighlight(locator: anchorLocator)
+                reflectionAnchorSnapshot = reflectionAnchorCollector?.currentSnapshot()
+            }
+            return existing
+        }
+
+        let sessionHighlights = highlights(in: session)
+        let model = SessionReflectionModel(
+            book: book,
+            summary: SessionEndingSummary(session: session),
+            locator: anchorLocator,
+            linkedHighlightIDs: sessionHighlights.map(\.id),
+            highlightTexts: sessionHighlights.compactMap { $0.locator.textHighlight },
+            reflectionRepository: reflectionRepository,
+            readerAgent: readerAgent,
+            makePolishService: makePolishService,
+            achievements: achievements,
+            recordAgentDiscussion: agentDiscussionRecorder
+        )
+
+        if let pending = reflectionDraftStore.draft(for: book.id), pending.hasContent {
+            let urls = pending.audioDraftFileNames.compactMap { name -> URL? in
+                guard let url = try? reflectionAudioStore.draftURL(named: name),
+                      FileManager.default.fileExists(atPath: url.path) else { return nil }
+                return url
+            }
+            model.applyRestoredDraft(pending, draftAudioURLs: urls)
+            reflectionRecorder.restoreDraftAudioURLs(urls)
+            var collector = ReflectionAnchorCollector(
+                primary: pending.primaryLocator,
+                isExactSelection: isExactSelection
+            )
+            for visited in pending.visitedLocators {
+                collector.recordHighlight(locator: visited)
+            }
+            reflectionAnchorCollector = collector
+        } else {
+            reflectionAnchorCollector = ReflectionAnchorCollector(
+                primary: anchorLocator,
+                isExactSelection: isExactSelection
+            )
+        }
+        reflectionAnchorSnapshot = reflectionAnchorCollector?.currentSnapshot()
+        reflectionSession = model
+        return model
+    }
+
+    private func speechConfiguration(for model: SessionReflectionModel) -> SpeechRecognitionConfiguration {
+        let terms = SpeechBiasTerms.terms(
+            alwaysInclude: [book.title, book.author ?? ""],
+            highlightedTexts: model.highlightTexts
+        )
+        return SpeechRecognitionConfiguration(contextualStrings: terms)
+    }
+
+    private func beginVoiceTake(
+        on model: SessionReflectionModel,
+        configuration: SpeechRecognitionConfiguration
+    ) {
+        reflectionGeneration &+= 1
+        let generation = reflectionGeneration
+        userRequestedVoiceStop = false
+        voiceAutoContinueCount = 0
+        isAutoContinuingVoice = false
+        model.prepareForVoiceRecording()
+        voiceTextBeforeTake = model.draft.originalText
+        voiceAudioDraftsBeforeTake = model.audioDraftURLs
+        reflectionEchoText = ""
+        isAwaitingVoiceFinal = false
+        reflectionRecorder.saveAudio = UserDefaults.standard.object(forKey: "voice.saveAudioByDefault") as? Bool ?? true
+        if reflectionRecorder.saveAudio {
+            reflectionRecorder.restoreDraftAudioURLs(model.audioDraftURLs)
+        }
+        reflectionRecorder.recognitionConfiguration = configuration
+        reflectionMode = .listening
+        showsControls = false
+        Haptics.recordingPress()
+
+        voiceObservationTask?.cancel()
+        voiceObservationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.reflectionRecorder.start()
+            while !Task.isCancelled, self.reflectionGeneration == generation {
+                self.syncRecorderState(into: model, generation: generation)
+                if self.shouldFinishObservation() { break }
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+            if self.reflectionGeneration == generation {
+                self.liveAudioLevel = 0
+            }
+        }
+    }
+
+    private func stopVoiceAndMoveToDrawer(requestKeyboard: Bool) {
+        guard let model = reflectionSession else {
+            reflectionMode = .hidden
+            return
+        }
+        reflectionMode = .drawer
+        reflectionDrawerDetent = .compact35
+        reflectionFocusRequested = requestKeyboard
+        reflectionEchoText = ""
+        liveAudioLevel = 0
+
+        if reflectionRecorder.isRecording {
+            isAwaitingVoiceFinal = true
+            reflectionRecorder.stop()
+        } else {
+            isAwaitingVoiceFinal = false
+            Task { @MainActor [weak self] in
+                guard let self, self.reflectionSession === model else { return }
+                await model.refreshPolish()
+                if !requestKeyboard {
+                    await model.optimizeAfterVoiceTake()
+                }
+            }
+        }
+    }
+
+    private func syncRecorderState(into model: SessionReflectionModel, generation: UInt64) {
+        let phase = reflectionRecorder.state.phase
+        let rawTranscript = reflectionRecorder.latestTranscript
+        let isActive = phase == .requestingPermission || phase == .recording || phase == .stopping
+        model.setVoiceRecording(isActive)
+        liveAudioLevel = phase == .recording ? reflectionRecorder.currentAudioLevel : 0
+
+        if !rawTranscript.isEmpty {
+            let prefix = voiceTextBeforeTake.trimmingCharacters(in: .whitespacesAndNewlines)
+            model.text = [prefix, rawTranscript].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            model.markVoiceTranscript()
+            reflectionEchoText = Self.echoTail(from: rawTranscript)
+        }
+        if reflectionRecorder.saveAudio, !reflectionRecorder.draftAudioURLs.isEmpty {
+            model.audioDraftURLs = reflectionRecorder.draftAudioURLs
+        }
+
+        switch phase {
+        case .transcriptReady:
+            if !userRequestedVoiceStop,
+               reflectionMode == .listening,
+               voiceAutoContinueCount < 4 {
+                guard !isAutoContinuingVoice else { return }
+                isAutoContinuingVoice = true
+                // Seamless segment continuation for long边翻边说 sessions (PRD §21.16).
+                voiceAutoContinueCount += 1
+                voiceTextBeforeTake = model.draft.originalText
+                voiceAudioDraftsBeforeTake = model.audioDraftURLs
+                let configuration = speechConfiguration(for: model)
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard let self else { return }
+                    guard self.reflectionGeneration == generation,
+                          !self.userRequestedVoiceStop,
+                          self.reflectionMode == .listening else {
+                        self.isAutoContinuingVoice = false
+                        return
+                    }
+                    self.reflectionRecorder.recognitionConfiguration = configuration
+                    await self.reflectionRecorder.start()
+                    if self.reflectionRecorder.state.phase != .transcriptReady {
+                        self.isAutoContinuingVoice = false
+                    }
+                }
+                return
+            }
+            isAutoContinuingVoice = false
+            if isAwaitingVoiceFinal || reflectionMode == .drawer {
+                isAwaitingVoiceFinal = false
+                let shouldOptimize = !reflectionFocusRequested
+                Task { @MainActor [weak self] in
+                    guard let self, self.reflectionSession === model else { return }
+                    await model.refreshPolish()
+                    if shouldOptimize {
+                        await model.optimizeAfterVoiceTake()
+                    }
+                }
+            }
+        case .failed:
+            reflectionStatusNotice = reflectionRecorder.state.failureMessage
+            isAwaitingVoiceFinal = false
+            if reflectionMode == .listening {
+                reflectionMode = .drawer
+                reflectionDrawerDetent = .compact35
+            }
+        case .idle, .cancelled:
+            if isAwaitingVoiceFinal {
+                isAwaitingVoiceFinal = false
+                let shouldOptimize = !reflectionFocusRequested
+                Task { @MainActor [weak self] in
+                    guard let self, self.reflectionSession === model else { return }
+                    await model.refreshPolish()
+                    if shouldOptimize {
+                        await model.optimizeAfterVoiceTake()
+                    }
+                }
+            }
+        case .requestingPermission, .recording, .stopping:
+            isAutoContinuingVoice = false
+            break
+        }
+    }
+
+    private func shouldFinishObservation() -> Bool {
+        let phase = reflectionRecorder.state.phase
+        if reflectionMode == .listening && userRequestedVoiceStop == false {
+            return false
+        }
+        return !isAwaitingVoiceFinal
+            && (phase == .idle || phase == .transcriptReady || phase == .cancelled || phase == .failed)
+    }
+
+    private static func echoTail(from text: String, maxCharacters: Int = 24) -> String {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: " ")
+        guard cleaned.count > maxCharacters else { return cleaned }
+        return String(cleaned.suffix(maxCharacters))
     }
 
     /// The reader left the screen — background, another tab, a dismiss. Bank

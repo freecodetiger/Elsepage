@@ -65,6 +65,19 @@ enum Haptics {
         UISelectionFeedbackGenerator().selectionChanged()
     }
 
+    private static let drawerDetentGenerator = UISelectionFeedbackGenerator()
+
+    /// 拖动开始时预热触觉引擎，消除抽屉跨档首次「滴答」的延迟。
+    static func prepareDrawerDetentTick() {
+        drawerDetentGenerator.prepare()
+    }
+
+    /// 反思抽屉拖动跨越档位阈值时的轻脆机械刻度感（PRD v0.5 §10.4）。
+    static func drawerDetentTick() {
+        drawerDetentGenerator.selectionChanged()
+        drawerDetentGenerator.prepare()
+    }
+
     static func bookPulled() {
         UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.65)
     }

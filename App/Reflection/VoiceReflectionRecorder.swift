@@ -31,6 +31,10 @@ final class VoiceReflectionRecorder {
     }
 
     var latestTranscript: String { state.transcript }
+    var currentAudioLevel: Float {
+        state.phase == .recording ? provider.currentAudioLevel : 0
+    }
+
     var isRecording: Bool { state.phase == .recording || state.phase == .stopping }
     var saveAudio: Bool {
         get { state.saveAudio }
@@ -141,6 +145,11 @@ final class VoiceReflectionRecorder {
         }
         draftAudioURLs.removeAll()
         state.audioFileName = nil
+    }
+
+    func restoreDraftAudioURLs(_ urls: [URL]) {
+        draftAudioURLs = urls
+        state.audioFileName = urls.last?.lastPathComponent
     }
 
     func removeDraftAudio(at url: URL) {

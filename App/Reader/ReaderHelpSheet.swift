@@ -320,8 +320,8 @@ struct ReaderHelpSheet: View {
                 Task { await model.saveLatestAnswer() }
             } label: {
                 Label(
-                    isSaving ? "保存中…" : (isSaved ? "已保存" : "存为笔记"),
-                    systemImage: isSaving ? "clock" : (isSaved ? "checkmark.circle.fill" : "note.text.badge.plus")
+                    isSaving ? "保存中…" : (isSaved ? "已收进想法" : "收进想法"),
+                    systemImage: isSaving ? "clock" : (isSaved ? "checkmark.circle.fill" : "plus.bubble")
                 )
                 .frame(minHeight: 44)
             }
@@ -341,7 +341,7 @@ struct ReaderHelpSheet: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.elsepageSuccess)
                 .transition(.opacity.combined(with: .move(edge: .top)))
-                .accessibilityLabel("笔记保存成功：\(notice)")
+                .accessibilityLabel("已收进想法：\(notice)")
         }
     }
 

@@ -446,9 +446,10 @@ final class SessionReflectionModel: Identifiable {
 
     let book: Book
     let summary: SessionEndingSummary
-    let locator: BookLocator
-    let linkedHighlightIDs: [UUID]
-    let highlightTexts: [String]
+    var locator: BookLocator
+    var additionalLocators: [BookLocator]
+    var linkedHighlightIDs: [UUID]
+    var highlightTexts: [String]
     private let submission: TextReflectionSubmissionService
     private let voiceSubmission: VoiceReflectionSubmissionService
     private let reflectionRepository: any ReflectionRepository
@@ -496,6 +497,7 @@ final class SessionReflectionModel: Identifiable {
         book: Book,
         summary: SessionEndingSummary,
         locator: BookLocator,
+        additionalLocators: [BookLocator] = [],
         linkedHighlightIDs: [UUID] = [],
         /// The text of this session's highlights. Speech recognition is biased
         /// toward the terms in them, because the Latin words the reader is
@@ -510,6 +512,7 @@ final class SessionReflectionModel: Identifiable {
         self.book = book
         self.summary = summary
         self.locator = locator
+        self.additionalLocators = additionalLocators
         self.linkedHighlightIDs = linkedHighlightIDs
         self.highlightTexts = highlightTexts
         self.reflectionRepository = reflectionRepository
@@ -641,6 +644,7 @@ final class SessionReflectionModel: Identifiable {
             if inputKind == .voiceTranscript {
                 reflection = try await voiceSubmission.submit(.init(
                     id: draftID, bookID: book.id, sessionID: summary.session.id, locator: locator,
+                    additionalLocators: additionalLocators,
                     editedTranscript: draft.originalText,
                     audioFileName: audioPlan?.fileName,
                     polishedText: draft.polishedText,
@@ -649,6 +653,7 @@ final class SessionReflectionModel: Identifiable {
             } else {
                 reflection = try await submission.submit(.init(
                     id: draftID, bookID: book.id, sessionID: summary.session.id, locator: locator,
+                    additionalLocators: additionalLocators,
                     originalText: draft.originalText,
                     polishedText: draft.polishedText,
                     linkedHighlightIDs: linkedHighlightIDs
@@ -677,6 +682,7 @@ final class SessionReflectionModel: Identifiable {
                 recordAgentDiscussion: recordAgentDiscussion
             )
             state = .saved
+            ReflectionDraftStore().clear(bookID: book.id)
             NotificationCenter.default.post(name: .reflectionArchiveDidChange, object: nil)
             // Reflection 完成 (PRD §10.4): the output is durable, celebrate quietly.
             Haptics.reflectionSaved()
@@ -702,6 +708,76 @@ final class SessionReflectionModel: Identifiable {
         // No voice content left (e.g. an empty transcription) is not a voice reflection.
         inputKind = draft.selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? .text : .voiceTranscript
+    }
+
+    func appendHighlightLink(id: UUID, text: String?) {
+        if !linkedHighlightIDs.contains(id) {
+            linkedHighlightIDs.append(id)
+        }
+        if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !text.isEmpty,
+           !highlightTexts.contains(text) {
+            highlightTexts.append(text)
+        }
+    }
+
+    func applyRestoredDraft(_ pending: PendingReflectionDraft, draftAudioURLs urls: [URL]) {
+        guard state == .editing else { return }
+        draft = ReflectionTextDraft(
+            originalText: pending.originalText,
+            polishedText: pending.polishedText,
+            selectedVersion: pending.selectedPolished ? .polished : .original
+        )
+        locator = pending.primaryLocator
+        additionalLocators = pending.visitedLocators
+        linkedHighlightIDs = pending.linkedHighlightIDs
+        highlightTexts = pending.highlightTexts
+        inputKind = pending.inputKind
+        audioDraftURLs = urls
+    }
+
+    func makePendingDraft(primaryLocator: BookLocator, visitedLocators: [BookLocator]) -> PendingReflectionDraft {
+        PendingReflectionDraft(
+            bookID: book.id,
+            sessionID: summary.session.id,
+            originalText: draft.originalText,
+            polishedText: draft.polishedText,
+            selectedPolished: draft.selectedVersion == .polished,
+            primaryLocator: primaryLocator,
+            visitedLocators: visitedLocators,
+            linkedHighlightIDs: linkedHighlightIDs,
+            highlightTexts: highlightTexts,
+            inputKind: inputKind,
+            audioDraftFileNames: audioDraftURLs.map(\.lastPathComponent),
+            updatedAt: Date()
+        )
+    }
+
+    func discardDraftAudioFiles() {
+        discardAudioDrafts()
+    }
+
+    /// Re-runs optimization when the user stops speaking in the ambient voice
+    /// flow (unlike `autoOptimizeAfterRecording()`, continuing to speak lets a
+    /// subsequent take polish cleanly without stale AI text blocking it).
+    func optimizeAfterVoiceTake() async {
+        guard polishService != nil,
+              draft.originalText.trimmingCharacters(in: .whitespacesAndNewlines).count
+                >= Self.autoOptimizeMinimumCharacters else { return }
+        await applyOptimization()
+    }
+
+    func attachExistingReflection(_ existing: Reflection) {
+        reflection = existing
+        conversation = ReflectionConversationModel(
+            reflection: existing,
+            repository: reflectionRepository,
+            readerAgent: readerAgent,
+            makePolishService: makePolishService,
+            achievements: achievements,
+            recordAgentDiscussion: recordAgentDiscussion
+        )
+        state = .saved
     }
 
     func requestAgentReply() async {

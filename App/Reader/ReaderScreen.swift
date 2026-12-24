@@ -77,7 +77,7 @@ struct ReaderScreen: View {
                     .transition(reduceMotion ? .identity : .opacity)
             }
 
-            if model.isPrepared, model.showsControls {
+            if model.isPrepared, model.showsControls, model.reflectionMode != .listening {
                 readerChrome
                     .environment(\.colorScheme, readerColorScheme)
                     .transition(.opacity)
@@ -86,12 +86,41 @@ struct ReaderScreen: View {
             if model.isPrepared {
                 ReaderAnnotationOverlays(
                     model: model,
-                    noticeBottomInset: model.helpPresentation == nil ? 0 : 184
+                    noticeBottomInset: annotationNoticeBottomInset
                 )
                 // Menus and notices float over the page, so they must follow the
                 // reading theme rather than the system. With a dark page in a
                 // light system the chrome text used to resolve to near-black.
                 .environment(\.colorScheme, readerColorScheme)
+            }
+
+            if model.isPrepared, model.reflectionMode == .listening {
+                ReaderAmbientVoiceOverlay(
+                    themeBackground: themeBackground,
+                    progress: model.progress,
+                    audioLevel: model.liveAudioLevel,
+                    echoText: model.reflectionEchoText,
+                    onCancel: { model.cancelAmbientVoiceTake() },
+                    onConfirm: { model.confirmVoiceTake() },
+                    onSwitchToKeyboard: { model.openKeyboardInReflection() }
+                )
+                .environment(\.colorScheme, readerColorScheme)
+                .transition(.opacity)
+            }
+
+            if model.isPrepared,
+               model.reflectionMode == .drawer,
+               let reflection = model.reflectionSession {
+                ReaderReflectionDrawerOverlay(
+                    readerModel: model,
+                    reflection: reflection,
+                    themeBackground: themeBackground,
+                    onSaved: { _ in onReflectionSaved() },
+                    onRevealSource: { evidence in jumpToCitation(evidence) },
+                    onRevealLocator: { locator in model.revealSource(locator: locator) }
+                )
+                .environment(\.colorScheme, readerColorScheme)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .overlay {
@@ -109,11 +138,12 @@ struct ReaderScreen: View {
         }
         .onChange(of: themeBackground, initial: true) { _, color in onPaperChange?(color) }
         .animation(ElsepageMotion.interactive(reduceMotion: reduceMotion), value: model.showsControls)
+        .animation(ElsepageMotion.interactive(reduceMotion: reduceMotion), value: model.reflectionMode)
         .animation(ElsepageMotion.moment(reduceMotion), value: model.isPrepared)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .interactiveDismissDisabled(true)
-        .statusBarHidden(model.isPrepared && !model.showsControls)
+        .statusBarHidden(model.isPrepared && (!model.showsControls || model.reflectionMode == .listening))
         .task {
             model.perfOpenBeganAt = CFAbsoluteTimeGetCurrent()
             model.perfOpenInterval = Perf.shared.begin(.readerOpen)
@@ -126,17 +156,24 @@ struct ReaderScreen: View {
                     case .contents: ContentsSheet(model: model)
                     case .search: ReaderSearchSheet(model: model)
                     case .annotations:
-                        ReaderAnnotationsSheet(model: model) { annotation in
-                            if let highlight = annotation.highlight {
-                                // Menu opens in place once the jump arrives.
-                                model.jumpToHighlight(highlight.id)
+                        ReaderAnnotationsSheet(
+                            model: model,
+                            onSelectAnnotation: { annotation in
+                                if let highlight = annotation.highlight {
+                                    // Menu opens in place once the jump arrives.
+                                    model.jumpToHighlight(highlight.id)
+                                    presentedSheet = nil
+                                } else if let note = annotation.note {
+                                    model.jump(to: note.locator)
+                                    presentedSheet = nil
+                                    model.openNoteEditor(.note(note.id))
+                                }
+                            },
+                            onSelectThought: { item in
                                 presentedSheet = nil
-                            } else if let note = annotation.note {
-                                model.jump(to: note.locator)
-                                presentedSheet = nil
-                                model.openNoteEditor(.note(note.id))
+                                model.openSavedThought(item)
                             }
-                        }
+                        )
                     case .appearance: ReaderAppearanceSheet(model: model)
                     }
                 }
@@ -196,6 +233,7 @@ struct ReaderScreen: View {
             // Annotation menu anchors are screen coordinates; drop them while
             // backgrounded so they cannot reappear stale after relaunch.
             model.clearTransientAnnotationUI(reason: "background")
+            model.persistPendingReflectionDraftIfNeeded()
             model.savePreferences()
             Task {
                 await model.flushPosition()
@@ -212,6 +250,7 @@ struct ReaderScreen: View {
             Task { await model.resumeReadingSession() }
         }
         .onDisappear {
+            model.persistPendingReflectionDraftIfNeeded()
             model.savePreferences()
             Task {
                 await model.flushPosition()
@@ -354,8 +393,18 @@ struct ReaderScreen: View {
     private var bottomBarButtons: some View {
         HStack(spacing: ElsepageSpacing.xs) {
             barButton("目录", systemName: "list.bullet.indent") { presentedSheet = .contents }
-            barButton("标注", systemName: "highlighter") { presentedSheet = .annotations }
+            barButton("痕迹", systemName: "text.alignleft") { presentedSheet = .annotations }
+            barButton("说说", systemName: "waveform") {
+                Task { await model.startAmbientReflection() }
+            }
         }
+    }
+
+    private var annotationNoticeBottomInset: CGFloat {
+        if model.helpPresentation != nil { return 184 }
+        if model.reflectionMode == .listening { return 116 }
+        if model.reflectionMode == .drawer, model.reflectionDrawerDetent == .collapsed { return 96 }
+        return 0
     }
 
     /// Icon + short label. The label is what makes these discoverable at a
@@ -412,43 +461,22 @@ struct ReaderScreen: View {
     }
 
     private func finishReading() {
+        // v0.5 (PRD F4 / §21.16): exiting the reader is never intercepted.
+        // Any unfinished reflection draft is saved silently, progress flushes,
+        // and the session closes cleanly before returning to the bookshelf.
+        model.prepareReflectionForExit()
         Task {
-            guard let summary = await model.endReadingSession(),
-                  let locator = summary.session.endLocator else {
-                closeReader()
-                return
-            }
-            guard summary.shouldOfferReflection else {
-                closeReader()
-                return
-            }
-            dismissAfterReflection = true
-            let sessionHighlights = model.highlights(in: summary.session)
-            reflectionPrompt = SessionReflectionModel(
-                book: model.book,
-                summary: summary,
-                locator: locator,
-                linkedHighlightIDs: sessionHighlights.map(\.id),
-                // Biases recognition toward the words this reader just
-                // highlighted, which is where the vocabulary they will say
-                // actually comes from.
-                highlightTexts: sessionHighlights.compactMap { $0.locator.textHighlight },
-                reflectionRepository: model.reflectionRepository,
-                readerAgent: model.readerAgent,
-                makePolishService: model.makePolishService,
-                achievements: model.achievements,
-                recordAgentDiscussion: model.agentDiscussionRecorder
-            )
+            _ = await model.endReadingSession()
+            closeReader()
         }
     }
 
-    /// 从 Agent Citation 跳回原文 (PRD §10.3): performs the jump and lands a
-    /// chrome-level pill so the arrival is acknowledged without ever animating
-    /// the EPUB content itself (P1).
+    /// 从 Agent Citation 跳回原文 (PRD §10.3 / v0.5 F5.2): performs the jump
+    /// and collapses the reflection drawer so the arrival is immediately visible
+    /// without ever animating the EPUB content itself (P1).
     private func jumpToCitation(_ evidence: AgentResponseEvidence) {
         guard let locator = evidence.locator else { return }
-        model.jump(to: locator)
-        model.showNotice(.returnedToSource)
+        model.revealSource(locator: locator)
     }
 
     /// The page's own colour, taken from the same mapping Readium renders with.
@@ -643,103 +671,183 @@ private struct ReaderSearchSheet: View {
 }
 
 private struct ReaderAnnotationsSheet: View {
+    private enum Entry: Identifiable {
+        case thought(ReaderBookThoughtItem)
+        case annotation(ReaderAnnotation)
+
+        var id: String {
+            switch self {
+            case .thought(let item): "thought-\(item.id.description)"
+            case .annotation(let annotation): "ann-\(annotation.id.uuidString)"
+            }
+        }
+
+        var locator: BookLocator? {
+            switch self {
+            case .thought(let item): item.primaryLocator
+            case .annotation(let annotation): annotation.locator
+            }
+        }
+
+        var date: Date {
+            switch self {
+            case .thought(let item): item.reflection.createdAt
+            case .annotation(let annotation): annotation.highlight?.createdAt ?? annotation.note!.createdAt
+            }
+        }
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Bindable var model: ReaderModel
-    let onSelect: (ReaderAnnotation) -> Void
+    let onSelectAnnotation: (ReaderAnnotation) -> Void
+    let onSelectThought: (ReaderBookThoughtItem) -> Void
 
-    private var annotations: [ReaderAnnotation] {
+    private var entries: [Entry] {
         let highlighted = model.highlights.map { highlight in
             ReaderAnnotation(highlight: highlight, note: model.notes.first { $0.highlightID == highlight.id })
         }
         let independentNotes = model.notes
             .filter { $0.highlightID == nil }
             .map { ReaderAnnotation(highlight: nil, note: $0) }
-        return (highlighted + independentNotes)
+        let annotationEntries = (highlighted + independentNotes).map(Entry.annotation)
+        let thoughtEntries = model.bookThoughts.map(Entry.thought)
+        return (thoughtEntries + annotationEntries)
             .sorted { lhs, rhs in
-                if let left = model.annotationSortKey(for: lhs.locator),
-                   let right = model.annotationSortKey(for: rhs.locator),
+                if let leftLoc = lhs.locator, let rightLoc = rhs.locator,
+                   let left = model.annotationSortKey(for: leftLoc),
+                   let right = model.annotationSortKey(for: rightLoc),
                    left != right {
                     return left < right
                 }
-                let leftDate = lhs.highlight?.createdAt ?? lhs.note!.createdAt
-                let rightDate = rhs.highlight?.createdAt ?? rhs.note!.createdAt
-                return leftDate < rightDate
+                return lhs.date < rhs.date
             }
     }
 
     var body: some View {
         NavigationStack {
             Group {
-                if model.highlights.isEmpty && model.notes.isEmpty {
-                    VStack(spacing: 10) {
-                        Text("尚无手账批注。")
+                if entries.isEmpty {
+                    VStack(spacing: ElsepageSpacing.sm) {
+                        Text("尚无阅读痕迹。")
                             .font(ElsepageFont.studyEmptyWhisper)
                             .tracking(0.5)
                             .lineSpacing(8)
                             .foregroundStyle(ElsepageColor.textPrimary)
-                        Text("选中文字即可添加高亮或批注")
+                        Text("选中文字划线，或点「说说」记录想法")
                             .font(.footnote)
                             .foregroundStyle(ElsepageColor.textTertiary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 12) {
-                            ForEach(annotations) { annotation in
-                                Button { onSelect(annotation) } label: {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Text(annotation.locator.textHighlight ?? "原文位置")
-                                            .font(ElsepageFont.studyQuote)
-                                            .lineSpacing(7)
-                                            .foregroundStyle(ElsepageColor.textPrimary)
-                                            .multilineTextAlignment(.leading)
-                                            .lineLimit(3)
-                                        if let note = annotation.note {
-                                            Text(note.body)
-                                                .font(ElsepageFont.studyAssistantBody)
-                                                .lineSpacing(7)
-                                                .foregroundStyle(ElsepageColor.textSecondary)
-                                                .multilineTextAlignment(.leading)
-                                                .lineLimit(2)
-                                        }
-                                        HStack(spacing: 6) {
-                                            if annotation.highlight == nil {
-                                                Image(systemName: "note.text")
-                                                    .font(.caption2)
-                                                    .foregroundStyle(ElsepageColor.accent)
-                                                    .accessibilityHidden(true)
-                                            }
-                                            Text(model.annotationLocationLabel(for: annotation.locator))
-                                                .font(ElsepageFont.studyMeta)
-                                                .foregroundStyle(ElsepageColor.textTertiary)
-                                        }
+                        LazyVStack(spacing: 0) {
+                            ForEach(entries) { entry in
+                                Button {
+                                    switch entry {
+                                    case .thought(let item): onSelectThought(item)
+                                    case .annotation(let annotation): onSelectAnnotation(annotation)
                                     }
-                                    .padding(.leading, 12)
-                                    .overlay(alignment: .leading) {
-                                        RoundedRectangle(cornerRadius: 1, style: .continuous)
-                                            .fill(annotation.highlight?.color.annotationColor ?? ElsepageColor.accent)
-                                            .frame(width: 2)
-                                            .padding(.vertical, 2)
-                                    }
-                                    .padding(14)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .elsepageCardSurface(radius: 12)
-                                    // A11Y-02: excerpt + note + location read as one stop.
-                                    .accessibilityElement(children: .combine)
+                                } label: {
+                                    rowContent(for: entry)
                                 }
                                 .buttonStyle(.plain)
+
+                                Rectangle()
+                                    .fill(ElsepageColor.border)
+                                    .frame(height: ElsepageBorder.hairline)
+                                    .padding(.leading, ElsepageSpacing.page)
                             }
                         }
-                        .padding(ElsepageSpacing.page)
                     }
                 }
             }
             .studyPaperCanvas()
-            .navigationTitle("标注")
+            .navigationTitle("痕迹")
             .navigationBarTitleDisplayMode(.inline)
+            .task { await model.loadBookThoughts() }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder
+    private func rowContent(for entry: Entry) -> some View {
+        switch entry {
+        case .thought(let item):
+            VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
+                Text(item.reflection.displayText)
+                    .font(ElsepageFont.studyUserReflection)
+                    .lineSpacing(7)
+                    .foregroundStyle(ElsepageColor.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(3)
+                Text(thoughtMeta(for: item))
+                    .font(ElsepageFont.studyMeta)
+                    .foregroundStyle(ElsepageColor.textTertiary)
+            }
+            .padding(.leading, ElsepageSpacing.md)
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(ElsepageColor.accent)
+                    .frame(width: 2)
+                    .padding(.vertical, 2)
+            }
+            .padding(.horizontal, ElsepageSpacing.page)
+            .padding(.vertical, ElsepageSpacing.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+        case .annotation(let annotation):
+            VStack(alignment: .leading, spacing: ElsepageSpacing.sm) {
+                if let excerpt = annotation.locator.textHighlight, !excerpt.isEmpty {
+                    Text(excerpt)
+                        .font(ElsepageFont.studyQuote)
+                        .lineSpacing(7)
+                        .foregroundStyle(ElsepageColor.textPrimary)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(3)
+                }
+                if let note = annotation.note {
+                    Text(note.body)
+                        .font(ElsepageFont.studyAssistantBody)
+                        .lineSpacing(7)
+                        .foregroundStyle(ElsepageColor.textSecondary)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                }
+                Text(annotationMeta(for: annotation))
+                    .font(ElsepageFont.studyMeta)
+                    .foregroundStyle(ElsepageColor.textTertiary)
+            }
+            .padding(.leading, ElsepageSpacing.md)
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(annotation.highlight != nil ? ElsepageColor.accent.opacity(0.45) : ElsepageColor.textTertiary.opacity(0.6))
+                    .frame(width: 2)
+                    .padding(.vertical, 2)
+            }
+            .padding(.horizontal, ElsepageSpacing.page)
+            .padding(.vertical, ElsepageSpacing.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func thoughtMeta(for item: ReaderBookThoughtItem) -> String {
+        var parts = ["想法"]
+        if let primary = item.primaryLocator {
+            parts.append(model.annotationLocationLabel(for: primary))
+        }
+        if !item.visitedLocators.isEmpty {
+            parts.append("回看 \(item.visitedLocators.count) 处")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func annotationMeta(for annotation: ReaderAnnotation) -> String {
+        let kind = annotation.highlight != nil ? "高亮" : "旧笔记"
+        return "\(kind) · \(model.annotationLocationLabel(for: annotation.locator))"
     }
 }
 

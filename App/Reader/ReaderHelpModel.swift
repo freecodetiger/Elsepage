@@ -35,7 +35,7 @@ final class ReaderHelpModel {
     let chapterTitle: String?
 
     private let service: ReaderHelpService
-    private let persistNote: @MainActor (String) async throws -> Void
+    private let persistThread: @MainActor ([ReaderHelpTurn]) async throws -> Void
 
     var composerText = ""
     private(set) var turns: [ReaderHelpTurn] = []
@@ -68,14 +68,14 @@ final class ReaderHelpModel {
         selectedText: String,
         chapterTitle: String?,
         service: ReaderHelpService,
-        persistNote: @escaping @MainActor (String) async throws -> Void
+        persistThread: @escaping @MainActor ([ReaderHelpTurn]) async throws -> Void
     ) {
         self.book = book
         self.anchor = anchor
         self.selectedText = selectedText
         self.chapterTitle = chapterTitle
         self.service = service
-        self.persistNote = persistNote
+        self.persistThread = persistThread
     }
 
     var isBusy: Bool {
@@ -174,16 +174,18 @@ final class ReaderHelpModel {
     }
 
     func saveLatestAnswer() async {
-        guard canSave, let responseID = latestResponseID, let body = noteBody else { return }
+        guard canSave, let responseID = latestResponseID else { return }
+        let sanitized = sanitizedTurns
+        guard !sanitized.isEmpty else { return }
         isSavingNote = true
         saveNotice = nil
         saveError = nil
         defer { isSavingNote = false }
 
         do {
-            try await persistNote(body)
+            try await persistThread(sanitized)
             savedResponseID = responseID
-            saveNotice = "已保存到标注"
+            saveNotice = "已收进想法"
             saveNoticeTask?.cancel()
             saveNoticeTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(3))
@@ -200,20 +202,15 @@ final class ReaderHelpModel {
         return false
     }
 
-    private var noteBody: String? {
-        let relevant = turns
-        guard !relevant.isEmpty else { return nil }
-        let lines: [String] = relevant.compactMap { turn in
-            let content = turn.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !content.isEmpty else { return nil }
-            switch turn.role {
-            case .user:
-                return content == Self.defaultQuestion ? nil : "问：\(content)"
-            case .agent:
-                return "AI：\(Self.removingCitationMarkers(from: content))"
-            }
+    private var sanitizedTurns: [ReaderHelpTurn] {
+        turns.compactMap { turn in
+            let trimmed = turn.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let clean = turn.role == .agent
+                ? Self.removingCitationMarkers(from: trimmed)
+                : trimmed
+            return clean.isEmpty ? nil : ReaderHelpTurn(role: turn.role, content: clean)
         }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n\n")
     }
 
     private func send(_ question: String) {

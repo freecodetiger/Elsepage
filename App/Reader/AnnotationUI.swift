@@ -94,7 +94,7 @@ struct ReaderAnnotationOverlays: View {
                     AnchoredMenu(anchor: context.frame, container: safeBounds) {
                         SelectionToolbar(
                             onSelectColor: { model.createHighlightFromSelection(with: $0) },
-                            onNote: { model.beginNoteFromSelection() },
+                            onThought: { model.reflectOnSelection() },
                             onAsk: { model.askAgentFromSelection() },
                             onCopy: { model.copySelection() }
                         )
@@ -112,7 +112,7 @@ struct ReaderAnnotationOverlays: View {
                             model: model,
                             highlightID: id,
                             onSelectColor: { model.changeHighlightColor(id, to: $0) },
-                            onNote: { model.openNote(forHighlightID: id) },
+                            onNote: { model.openThought(forHighlightID: id) },
                             onDelete: { model.deleteHighlightWithUndo(id) }
                         )
                     }
@@ -181,7 +181,7 @@ private struct AnchoredMenu<Menu: View>: View {
 struct SelectionToolbar: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let onSelectColor: (HighlightColor) -> Void
-    let onNote: () -> Void
+    let onThought: () -> Void
     let onAsk: () -> Void
     let onCopy: () -> Void
 
@@ -215,7 +215,7 @@ struct SelectionToolbar: View {
                 .frame(height: 24)
                 .padding(.horizontal, ElsepageSpacing.xxs)
 
-            toolButton("笔记", systemImage: "note.text", label: "添加笔记", action: onNote)
+            toolButton("想法", systemImage: "waveform", label: "记录想法", action: onThought)
             toolButton("问 AI", systemImage: "sparkles", label: "就这段问 AI", action: onAsk)
             toolButton("复制", systemImage: "doc.on.doc", label: "复制", action: onCopy)
         }
@@ -303,7 +303,7 @@ struct AnnotationConflictMenu: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            toolButton("笔记", systemImage: "note.text", action: onNote)
+            toolButton("旧笔记", systemImage: "note.text", action: onNote)
             Divider().frame(height: 24)
             toolButton("高亮", systemImage: "highlighter", action: onHighlight)
         }
@@ -373,7 +373,7 @@ struct HighlightMenu: View {
                 Divider()
                     .frame(height: 26)
 
-                toolButton("笔记", systemImage: "note.text", action: onNote)
+                toolButton("想法", systemImage: "waveform", action: onNote)
                 toolButton("删除", systemImage: "trash", destructive: true, action: onDelete)
             }
             .padding(.leading, 6)

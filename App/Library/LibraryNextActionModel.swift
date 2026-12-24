@@ -16,13 +16,20 @@ final class LibraryNextActionModel {
     private(set) var isLoading = false
     private(set) var hasLoaded = false
     private let dismissals: ReflectionPromptDismissalStore
+    private let draftStore: ReflectionDraftStore
+    private(set) var pendingDraft: PendingReflectionDraft?
     /// Sessions skipped during this run. In-memory on purpose: a skip must not
     /// survive a relaunch, or "这次不写" becomes a permanent opt-out again.
     private var dismissedThisRun: Set<ReadingSessionID> = []
 
-    init(library: LibraryModel, dismissals: ReflectionPromptDismissalStore = ReflectionPromptDismissalStore()) {
+    init(
+        library: LibraryModel,
+        dismissals: ReflectionPromptDismissalStore = ReflectionPromptDismissalStore(),
+        draftStore: ReflectionDraftStore = ReflectionDraftStore()
+    ) {
         self.library = library
         self.dismissals = dismissals
+        self.draftStore = draftStore
     }
 
     func reloadIfNeeded() async {
@@ -46,9 +53,13 @@ final class LibraryNextActionModel {
         }
 
         guard let book = library.currentBook else {
+            pendingDraft = nil
             state = .noCurrentBook
             return
         }
+
+        let draft = draftStore.draft(for: book.id)
+        pendingDraft = draft?.hasContent == true ? draft : nil
 
         do {
             let reflections = try await library.reflectionRepository.reflections(for: book.id)
@@ -79,5 +90,9 @@ final class LibraryNextActionModel {
     var pendingReflection: (book: Book, session: ReadingSession)? {
         guard case .offerReflection(let book, let session) = state else { return nil }
         return (book, session)
+    }
+
+    func hasPendingDraft(for bookID: BookID) -> Bool {
+        pendingDraft?.bookID == bookID && pendingDraft?.hasContent == true
     }
 }
