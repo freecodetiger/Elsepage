@@ -8,6 +8,8 @@ public struct VoiceReflectionDraft: Hashable, Sendable {
     public let bookID: BookID
     public let sessionID: ReadingSessionID?
     public let locator: BookLocator
+    /// Optional dwell-filtered secondary locations visited during reflection (PRD v0.5 F3 / §21.16).
+    public let additionalLocators: [BookLocator]
     public let editedTranscript: String
     /// Optional raw audio file name (relative to the Reflections directory). Nil when the
     /// user chose not to save audio (PRD "可选").
@@ -19,13 +21,14 @@ public struct VoiceReflectionDraft: Hashable, Sendable {
 
     public init(
         id: ReflectionID = ReflectionID(), bookID: BookID, sessionID: ReadingSessionID?,
-        locator: BookLocator, editedTranscript: String, audioFileName: String? = nil,
+        locator: BookLocator, additionalLocators: [BookLocator] = [], editedTranscript: String, audioFileName: String? = nil,
         polishedText: String? = nil, linkedHighlightIDs: [UUID] = [], createdAt: Date = Date()
     ) {
         self.id = id
         self.bookID = bookID
         self.sessionID = sessionID
         self.locator = locator
+        self.additionalLocators = additionalLocators
         self.editedTranscript = editedTranscript
         self.audioFileName = audioFileName
         self.polishedText = polishedText
@@ -62,9 +65,28 @@ public struct VoiceReflectionSubmissionService: Sendable {
             originalText: draft.editedTranscript, inputKind: .voiceTranscript,
             audioFileName: draft.audioFileName, polishedText: draft.polishedText, createdAt: draft.createdAt
         )
-        var evidence = [try ReflectionEvidence(reflectionID: reflection.id, sourceType: .bookLocator, locator: draft.locator)]
+        var evidence = [try ReflectionEvidence(
+            reflectionID: reflection.id,
+            sourceType: .bookLocator,
+            locator: draft.locator,
+            createdAt: draft.createdAt
+        )]
+        for (offset, extraLocator) in draft.additionalLocators.enumerated()
+        where !extraLocator.identifiesSameAnchor(as: draft.locator) {
+            evidence.append(try ReflectionEvidence(
+                reflectionID: reflection.id,
+                sourceType: .bookLocator,
+                locator: extraLocator,
+                createdAt: draft.createdAt.addingTimeInterval(Double(offset + 1) * 0.001)
+            ))
+        }
         if let sessionID = draft.sessionID {
-            evidence.append(try ReflectionEvidence(reflectionID: reflection.id, sourceType: .readingSession, sourceID: sessionID.description))
+            evidence.append(try ReflectionEvidence(
+                reflectionID: reflection.id,
+                sourceType: .readingSession,
+                sourceID: sessionID.description,
+                createdAt: draft.createdAt.addingTimeInterval(Double(draft.additionalLocators.count + 1) * 0.001)
+            ))
         }
         try await repository.insert(reflection, linkedHighlightIDs: draft.linkedHighlightIDs, evidence: evidence)
         return reflection

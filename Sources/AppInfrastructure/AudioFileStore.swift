@@ -70,6 +70,16 @@ public struct AudioFileStore: Sendable {
         try safeFileURL(named: fileName)
     }
 
+    public func draftURL(named fileName: String) throws -> URL {
+        guard !fileName.isEmpty,
+              URL(fileURLWithPath: fileName).lastPathComponent == fileName,
+              !fileName.hasPrefix(".") else {
+            throw AudioFileStoreError.invalidFileName
+        }
+        try ensureDirectories()
+        return draftsDirectory.appendingPathComponent(fileName, isDirectory: false)
+    }
+
     public func fileExists(named fileName: String) -> Bool {
         (try? safeFileURL(named: fileName))
             .map { FileManager.default.fileExists(atPath: $0.path) } ?? false

@@ -96,6 +96,8 @@ public struct VoiceReflectionState: Equatable, Sendable {
 public protocol LiveTranscriptionProvider: AnyObject {
     var authorizationStatus: SpeechAuthorization { get }
     var isAvailable: Bool { get }
+    /// Normalized microphone input level in `[0, 1]` while recording; 0 otherwise.
+    var currentAudioLevel: Float { get }
     func requestAuthorization() async -> SpeechAuthorization
     func start(configuration: SpeechRecognitionConfiguration) throws -> AsyncThrowingStream<TranscriptionEvent, Error>
     func stop()
@@ -110,8 +112,30 @@ public protocol LiveTranscriptionProvider: AnyObject {
 
 @MainActor
 public extension LiveTranscriptionProvider {
+    var currentAudioLevel: Float { 0 }
     func prepareAudioRecording(at url: URL?) throws {}
     var preferredAudioFileExtension: String { "m4a" }
+}
+
+/// Pure audio-level mapping helpers shared by the live speech tap and tests.
+public enum AudioLevelMeter {
+    /// Maps a linear PCM RMS amplitude into a perceptually balanced `[0, 1]`
+    /// envelope using a `-52 dB ... -10 dB` speech window.
+    public static func normalized(fromLinearRMS rms: Float) -> Float {
+        guard rms.isFinite, rms > 0.000_01 else { return 0 }
+        let decibels = 20 * log10f(rms)
+        let floor: Float = -52
+        let ceiling: Float = -10
+        return min(1, max(0, (decibels - floor) / (ceiling - floor)))
+    }
+
+    /// Asymmetric smoothing so quiet speech rises promptly and settles gently.
+    public static func smoothed(previous: Float, target: Float) -> Float {
+        let clampedPrev = min(1, max(0, previous))
+        let clampedTarget = min(1, max(0, target))
+        let coefficient: Float = clampedTarget > clampedPrev ? 0.45 : 0.18
+        return clampedPrev + (clampedTarget - clampedPrev) * coefficient
+    }
 }
 
 public enum SpeechProviderError: LocalizedError, Equatable, Sendable {

@@ -3,6 +3,7 @@ import AVFAudio
 import AVFoundation
 import CoreMedia
 import Foundation
+import os
 import OSLog
 import Speech
 
@@ -27,10 +28,17 @@ public final class SystemSpeechTranscriptionProvider: LiveTranscriptionProvider 
     private var extAudioFile: ExtAudioFileRef?
     private var interruptionObserver: NSObjectProtocol?
     private var routeChangeObserver: NSObjectProtocol?
+    private let audioLevelLock = OSAllocatedUnfairLock<Float>(initialState: 0)
 
     /// AAC in an M4A container is supported consistently across iOS devices and
     /// the simulator; MP3 encoding is not a reliable system capability.
     public var preferredAudioFileExtension: String { "m4a" }
+
+    /// Latest smoothed RMS input level in `[0, 1]`, updated lock-free on the
+    /// audio tap and safe to poll at ~16Hz from MainActor UI animations.
+    public var currentAudioLevel: Float {
+        audioLevelLock.withLock { $0 }
+    }
 
     public init() {}
 
@@ -181,7 +189,7 @@ public final class SystemSpeechTranscriptionProvider: LiveTranscriptionProvider 
             onBus: 0,
             bufferSize: 1_024,
             format: format,
-            block: Self.makeInputTap(request: request, writer: extAudioFile)
+            block: Self.makeInputTap(request: request, writer: extAudioFile, levelLock: audioLevelLock)
         )
         inputTapInstalled = true
 
@@ -244,6 +252,7 @@ public final class SystemSpeechTranscriptionProvider: LiveTranscriptionProvider 
         stopAudioEngine()
         finishAudioWriter()
         removeAudioObservers()
+        audioLevelLock.withLock { $0 = 0 }
         recognitionTask = nil
         recognitionRequest = nil
         recognizer = nil
@@ -300,10 +309,24 @@ public final class SystemSpeechTranscriptionProvider: LiveTranscriptionProvider 
     /// into the callback created by the MainActor-isolated provider.
     private nonisolated static func makeInputTap(
         request: SFSpeechAudioBufferRecognitionRequest,
-        writer: ExtAudioFileRef?
+        writer: ExtAudioFileRef?,
+        levelLock: OSAllocatedUnfairLock<Float>
     ) -> AVAudioNodeTapBlock {
         { buffer, _ in
             request.append(buffer)
+            if let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 {
+                let count = Int(buffer.frameLength)
+                var sumSquares: Float = 0
+                for i in 0..<count {
+                    let sample = channel[i]
+                    sumSquares += sample * sample
+                }
+                let rms = sqrtf(sumSquares / Float(count))
+                let target = AudioLevelMeter.normalized(fromLinearRMS: rms)
+                levelLock.withLock { current in
+                    current = AudioLevelMeter.smoothed(previous: current, target: target)
+                }
+            }
             // Best-effort audio persistence; failure never blocks transcription.
             if let writer { ExtAudioFileWriteAsync(writer, buffer.frameLength, buffer.audioBufferList) }
         }

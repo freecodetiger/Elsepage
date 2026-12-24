@@ -9,6 +9,8 @@ public struct TextReflectionDraft: Hashable, Sendable {
     public let bookID: BookID
     public let sessionID: ReadingSessionID?
     public let locator: BookLocator
+    /// Optional dwell-filtered secondary locations visited during reflection (PRD v0.5 F3 / §21.16).
+    public let additionalLocators: [BookLocator]
     public let originalText: String
     public let polishedText: String?
     public let linkedHighlightIDs: [UUID]
@@ -19,6 +21,7 @@ public struct TextReflectionDraft: Hashable, Sendable {
         bookID: BookID,
         sessionID: ReadingSessionID?,
         locator: BookLocator,
+        additionalLocators: [BookLocator] = [],
         originalText: String,
         polishedText: String? = nil,
         linkedHighlightIDs: [UUID] = [],
@@ -28,6 +31,7 @@ public struct TextReflectionDraft: Hashable, Sendable {
         self.bookID = bookID
         self.sessionID = sessionID
         self.locator = locator
+        self.additionalLocators = additionalLocators
         self.originalText = originalText
         self.polishedText = polishedText
         self.linkedHighlightIDs = linkedHighlightIDs
@@ -74,13 +78,24 @@ public struct TextReflectionSubmissionService: Sendable {
         var evidence = [try ReflectionEvidence(
             reflectionID: reflection.id,
             sourceType: .bookLocator,
-            locator: draft.locator
+            locator: draft.locator,
+            createdAt: draft.createdAt
         )]
+        for (offset, extraLocator) in draft.additionalLocators.enumerated()
+        where !extraLocator.identifiesSameAnchor(as: draft.locator) {
+            evidence.append(try ReflectionEvidence(
+                reflectionID: reflection.id,
+                sourceType: .bookLocator,
+                locator: extraLocator,
+                createdAt: draft.createdAt.addingTimeInterval(Double(offset + 1) * 0.001)
+            ))
+        }
         if let sessionID = draft.sessionID {
             evidence.append(try ReflectionEvidence(
                 reflectionID: reflection.id,
                 sourceType: .readingSession,
-                sourceID: sessionID.description
+                sourceID: sessionID.description,
+                createdAt: draft.createdAt.addingTimeInterval(Double(draft.additionalLocators.count + 1) * 0.001)
             ))
         }
         try await repository.insert(reflection, linkedHighlightIDs: draft.linkedHighlightIDs, evidence: evidence)
